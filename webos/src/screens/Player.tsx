@@ -11,7 +11,8 @@ import { useBack } from "../navigation/backStack";
 import { focusWhenReady } from "../navigation/focusMemory";
 import { getMediaId, watchEmbeddedTracks, selectTrack, setSubtitleEnable, type EmbeddedTrackInfo } from "../webos/embeddedTracks";
 import { diagnoseStreamError } from "../data/xtream";
-import { langMatches } from "../data/langs";
+import { langMatches, spanishVariant, type AudioDesc } from "../data/langs";
+import { cachedProbe, isProbeable, probeAudio, type ProbedAudio } from "../data/audioProbe";
 import { isPlayPauseKey, RemoteKey } from "../webos/remote-keys";
 import { IS_WEBOS } from "../platform";
 import { attachTs, needsTsShim, type TsHandle } from "../data/tsPlayback";
@@ -62,30 +63,59 @@ function resLabel(w: number, h: number): string {
   return "";
 }
 
+const isSpanish = (d: AudioDesc) => langMatches(d.lang, "es") || langMatches(d.name, "es");
+
 /**
- * Qué pista de audio poner al arrancar, dados los idiomas de las pistas.
- * Orden: modo Felix (español) → lo que el usuario eligió para ese título →
- * idioma preferido general. -1 = no tocar.
+ * Entre varias pistas en español, la latina: la marcada como latina; si no,
+ * la que no está marcada como de España; si no se sabe nada, la primera.
  */
-function initialAudioIndex(langs: string[], titleKey: string): number {
+function pickSpanish(tracks: AudioDesc[]): number {
+  const idx = tracks.map((d, i) => (isSpanish(d) ? i : -1)).filter((i) => i >= 0);
+  if (idx.length === 0) return -1;
+  const v = idx.map((i) => spanishVariant(tracks[i].lang, tracks[i].name));
+  const lat = v.indexOf("lat");
+  if (lat >= 0) return idx[lat];
+  const notSpain = v.findIndex((x) => x !== "es");
+  return notSpain >= 0 ? idx[notSpain] : idx[0];
+}
+
+/**
+ * Qué pista de audio poner al arrancar. Orden: modo Felix (español latino) →
+ * lo que el usuario eligió para ese título → idioma preferido general
+ * (español = latino si hay dos). -1 = no tocar.
+ */
+function initialAudioIndex(tracks: AudioDesc[], titleKey: string): number {
   const st = useAppStore.getState();
-  if (st.kidsMode) return langs.findIndex((l) => langMatches(l, "es"));
+  if (st.kidsMode) return pickSpanish(tracks);
   const saved = titleKey ? st.titleAudio[titleKey] : undefined;
   if (saved) {
     const want = saved.lang.toLowerCase().trim();
     if (want && !want.startsWith("und")) {
-      const norm = langs.map((l) => (l || "").toLowerCase().trim());
-      // Dos pistas con el mismo idioma (latino / castellano): si en la misma
-      // posición sigue estando ese idioma, es la que eligió.
-      if (norm[saved.index] === want) return saved.index;
-      const i = norm.indexOf(want);
-      if (i >= 0) return i;
-    } else if (saved.index < langs.length) {
+      let cands = tracks.map((d, i) => ((d.lang || "").toLowerCase().trim() === want ? i : -1)).filter((i) => i >= 0);
+      // Dos pistas del mismo idioma (latino / España): la de la misma variante.
+      if (saved.variant) {
+        const same = cands.filter((i) => spanishVariant(tracks[i].lang, tracks[i].name) === saved.variant);
+        if (same.length) cands = same;
+      }
+      if (cands.includes(saved.index)) return saved.index;
+      if (cands.length) return cands[0];
+    } else if (saved.index < tracks.length) {
       // Pistas sin idioma: lo único que tenemos es la posición.
       return saved.index;
     }
   }
-  return st.prefAudioLang ? langs.findIndex((l) => langMatches(l, st.prefAudioLang)) : -1;
+  if (st.prefAudioLang === "es") return pickSpanish(tracks);
+  return st.prefAudioLang ? tracks.findIndex((d) => langMatches(d.lang, st.prefAudioLang) || langMatches(d.name, st.prefAudioLang)) : -1;
+}
+
+/** Pistas del pipeline de la TV completadas con lo leído del archivo. */
+function embeddedDescs(t: EmbeddedTrackInfo | null, probed: ProbedAudio[] | null): AudioDesc[] {
+  if (!t) return [];
+  const ok = !!probed && probed.length === t.audio.length;
+  return t.audio.map((x, i) => ({
+    lang: (ok && probed![i].lang) || x.language || "",
+    name: ok ? probed![i].name : undefined,
+  }));
 }
 
 export function Player() {
@@ -135,8 +165,28 @@ export function Player() {
   const [embTracks, setEmbTracks] = useState<EmbeddedTrackInfo | null>(null);
   const [embMediaId, setEmbMediaId] = useState<string | null>(null);
   const [embAudIdx, setEmbAudIdx] = useState(0);
+
+  // Antes de abrir un archivo en la TV leemos sus pistas de audio (nombre y
+  // variante del idioma), en una conexión corta y ANTES de reproducir: en
+  // paralelo, los paneles con límite de conexiones cortarían el video.
+  const probeNeeded = IS_WEBOS && isProbeable(url);
+  const [probe, setProbe] = useState<{ url: string; a: ProbedAudio[] | null } | null>(() => {
+    const c = cachedProbe(url);
+    return c !== undefined ? { url, a: c } : null;
+  });
+  const probeReady = !probeNeeded || probe?.url === url;
+  const probedAudio = probe?.url === url ? probe.a : null;
+  const probedRef = useRef(probedAudio); probedRef.current = probedAudio;
   useEffect(() => {
-    if (!IS_WEBOS) return;
+    if (!probeNeeded || probe?.url === url) return;
+    let live = true;
+    probeAudio(url).then((a) => { if (live) setProbe({ url, a }); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url, probeNeeded]);
+
+  useEffect(() => {
+    if (!IS_WEBOS || !probeReady) return;
     setEmbAudIdx(0);
     let cancel: (() => void) | undefined;
     let tries = 0;
@@ -162,7 +212,7 @@ export function Player() {
           const prefSubLang = st.kidsMode ? "off" : st.prefSubLang;
           window.setTimeout(() => {
             let touched = false;
-            const ai = initialAudioIndex(t.audio.map((x) => x.language ?? ""), audioKey);
+            const ai = initialAudioIndex(embeddedDescs(t, probedRef.current), audioKey);
             // index 0 suele ser la pista por defecto: no tocar de gusto.
             if (ai > 0) { selectTrack(id, "audio", t.audio[ai].index); setEmbAudIdx(ai); touched = true; }
             if (prefSubLang && prefSubLang !== "off") {
@@ -180,7 +230,7 @@ export function Player() {
     }, 250);
     return () => { window.clearInterval(timer); cancel?.(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, reloadKey]);
+  }, [url, reloadKey, probeReady]);
 
   // ===== Subtítulos (vía SubtitleService, agnóstico del proveedor) =====
   const nativeSubs = useAppStore((s) => s.nativeSubs);
@@ -267,7 +317,7 @@ export function Player() {
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !url) return;
+    if (!video || !url || !probeReady) return;
     let hlsInst: Hls | null = null;
     let tsHandle: TsHandle | null = null;
     let disposed = false;
@@ -289,7 +339,7 @@ export function Player() {
       const applyLangPrefs = (h: Hls) => {
         const st = useAppStore.getState();
         const prefSubLang = st.kidsMode ? "off" : st.prefSubLang;
-        const ai = initialAudioIndex(h.audioTracks.map((t) => t.lang || t.name || ""), audioKey);
+        const ai = initialAudioIndex(h.audioTracks.map((t) => ({ lang: t.lang || "", name: t.name })), audioKey);
         if (ai >= 0 && h.audioTrack !== ai) h.audioTrack = ai;
         if (prefSubLang === "off") h.subtitleTrack = -1;
         else if (prefSubLang) {
@@ -340,7 +390,7 @@ export function Player() {
       video.load();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, reloadKey]);
+  }, [url, reloadKey, probeReady]);
 
   // Reintentar el modo nativo cuando cambia el contenido; resetear info.
   useEffect(() => { setNativeSrcFailed(false); setRes(null); setBitrate(0); }, [url]);
@@ -536,7 +586,7 @@ export function Player() {
         <video ref={videoRef} autoPlay playsInline controls={false}
           onError={() => { if (useNativeSource && (videoRef.current?.readyState ?? 0) === 0) setNativeSrcFailed(true); }}
           style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", background: "#000" }}>
-          {useNativeSource ? <source src={url} type={mimeForUrl(url)} /> : null}
+          {useNativeSource && probeReady ? <source src={url} type={mimeForUrl(url)} /> : null}
         </video>
         <div className="ply-grad" style={{ opacity: overlayVisible ? 1 : 0, transition: "opacity .25s" }} />
         <div style={{ opacity: overlayVisible ? 1 : 0, transition: "opacity .25s", pointerEvents: overlayVisible ? "auto" : "none" }}>
@@ -604,7 +654,11 @@ export function Player() {
           </div>
           {tracksOpen ? <TrackSheet hls={hls} video={videoRef.current} embedded={embTracks} embeddedMediaId={embMediaId}
             embeddedAudioIndex={embAudIdx}
-            onAudioPicked={(lang, index) => { setEmbAudIdx(index); if (audioKey) setTitleAudio(audioKey, { lang, index }); }}
+            embeddedAudio={embeddedDescs(embTracks, probedAudio)}
+            onAudioPicked={(d, index) => {
+              setEmbAudIdx(index);
+              if (audioKey) setTitleAudio(audioKey, { lang: d.lang, index, variant: spanishVariant(d.lang, d.name) });
+            }}
             onClose={() => { setTracksOpen(false); focusWhenReady("PL_TRACKS"); }} /> : null}
           {showNext ? (
             <div className="ply-next">

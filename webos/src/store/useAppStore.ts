@@ -36,7 +36,7 @@ function genId(): string {
 }
 
 /** Pista de audio elegida para un título: idioma (si la pista lo dice) y posición. */
-export interface TitleAudio { lang: string; index: number; t: number }
+export interface TitleAudio { lang: string; index: number; variant?: "lat" | "es" | null; t: number }
 
 /** Código del control remoto: 8 símbolos al azar (unas 10^12 combinaciones). */
 function genRemoteCode(): string {
@@ -404,7 +404,7 @@ interface AppState {
   setEpgOffsetH: (h: number) => void;
   setEpgAutoOn: (on: boolean) => void;
   setPrefAudioLang: (lang: string) => void;
-  setTitleAudio: (key: string, pick: { lang: string; index: number }) => void;
+  setTitleAudio: (key: string, pick: { lang: string; index: number; variant?: "lat" | "es" | null }) => void;
   setPrefSubLang: (lang: string) => void;
   setGroupVariants: (on: boolean) => void;
   setCatPrefs: (section: CatSection, prefs: SectionCatPrefs) => void;

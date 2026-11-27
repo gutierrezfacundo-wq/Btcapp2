@@ -24,6 +24,7 @@ import { Icon } from "./Icon";
 import { useBack } from "../navigation/backStack";
 import { focusWhenReady } from "../navigation/focusMemory";
 import { useAppStore } from "../store/useAppStore";
+import { isLanguageWord, spanishVariant, type AudioDesc } from "../data/langs";
 import {
   selectTrack,
   setSubtitleEnable,
@@ -39,7 +40,22 @@ const LANG_NAMES: Record<string, string> = {
 };
 function langLabel(code: string | undefined, i: number, kind: string) {
   if (!code) return `${kind} ${i + 1}`;
-  return LANG_NAMES[code.toLowerCase()] ?? code.toUpperCase();
+  const c = code.toLowerCase();
+  return LANG_NAMES[c] ?? LANG_NAMES[c.split(/[-_]/)[0]] ?? code.toUpperCase();
+}
+
+/**
+ * Nombre de una pista de audio. Las dos de español se distinguen:
+ * "Español (Latino)" / "Español (España)". Si el archivo trae un nombre que
+ * dice algo más, se muestra al lado.
+ */
+function audioLabel(d: AudioDesc, i: number): string {
+  const v = spanishVariant(d.lang, d.name);
+  if (v) return v === "lat" ? "Español (Latino)" : "Español (España)";
+  const base = d.lang ? langLabel(d.lang, i, "Pista") : "";
+  const name = (d.name || "").trim();
+  if (!base) return name || `Pista ${i + 1}`;
+  return name && !isLanguageWord(name) && name.toLowerCase() !== base.toLowerCase() ? `${base} · ${name}` : base;
 }
 
 /** Tipos nativos mínimos (audioTracks no está en lib.dom estándar). */
@@ -88,6 +104,7 @@ export function TrackSheet({
   embedded,
   embeddedMediaId,
   embeddedAudioIndex,
+  embeddedAudio,
   onAudioPicked,
   onClose,
 }: {
@@ -98,8 +115,10 @@ export function TrackSheet({
   embeddedMediaId?: string | null;
   /** Pista de audio embebida que el Player ya dejó puesta al arrancar. */
   embeddedAudioIndex?: number;
+  /** Idioma/nombre de cada pista embebida (completado con lo leído del archivo). */
+  embeddedAudio?: AudioDesc[];
   /** El usuario eligió un audio: el Player lo recuerda para ese título. */
-  onAudioPicked?: (lang: string, index: number) => void;
+  onAudioPicked?: (track: AudioDesc, index: number) => void;
   onClose: () => void;
 }) {
   const [, setTick] = useState(0);
@@ -179,11 +198,11 @@ export function TrackSheet({
       })),
     ];
     audio = (hls.audioTracks ?? []).map((t, i) => ({
-      label: t.name || t.lang || `Pista ${i + 1}`,
+      label: audioLabel({ lang: t.lang || "", name: t.name }, i),
       selected: hls.audioTrack === i,
       apply: () => {
         hls.audioTrack = i;
-        onAudioPicked?.(t.lang || t.name || "", i);
+        onAudioPicked?.({ lang: t.lang || "", name: t.name }, i);
       },
     }));
     subs = [
@@ -205,14 +224,14 @@ export function TrackSheet({
   } else if (useEmbedded) {
     // Pistas del pipeline de webOS: la TV misma renderiza el subtítulo elegido.
     audio = emb.audio.map((t, i) => ({
-      label: langLabel(t.language, i, "Pista"),
+      label: audioLabel(embeddedAudio?.[i] ?? { lang: t.language || "" }, i),
       meta: t.codec?.toUpperCase(),
       selected: embAud === i,
       apply: () => {
         if (!mediaId) return;
         selectTrack(mediaId, "audio", i);
         setEmbAud(i);
-        onAudioPicked?.(t.language || "", i);
+        onAudioPicked?.(embeddedAudio?.[i] ?? { lang: t.language || "" }, i);
         nudgePlay();
       },
     }));
@@ -249,7 +268,7 @@ export function TrackSheet({
         a.forEach((x, j) => {
           x.enabled = j === i;
         });
-        onAudioPicked?.(t.language || "", i);
+        onAudioPicked?.({ lang: t.language || "", name: t.label }, i);
       },
     }));
     subs = [

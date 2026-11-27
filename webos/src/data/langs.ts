@@ -8,15 +8,28 @@ const LANG_ALIASES: Record<string, string[]> = {
   pt: ["pt", "por", "portuguese", "portugues", "português", "pt-br", "brazil"],
 };
 
+/** Lo que sabemos de una pista de audio: idioma y, si el archivo lo trae, nombre. */
+export interface AudioDesc { lang: string; name?: string }
+
+/** ¿El nombre de la pista es solo el nombre de un idioma ("English", "Español")? */
+export function isLanguageWord(name: string): boolean {
+  const n = name.toLowerCase().trim();
+  return Object.values(LANG_ALIASES).some((a) => a.includes(n))
+    || ["french", "français", "francés", "italian", "italiano", "german", "deutsch", "alemán"].includes(n);
+}
+
 export function langMatches(value: string | undefined | null, pref: string): boolean {
   if (!value || !pref) return false;
   const v = value.toLowerCase().trim();
-  return (LANG_ALIASES[pref] ?? [pref]).some((a) => v === a || v.includes(a));
+  // Por palabras: "Español (Latino)" o "es-419" sí; "French" no es "en"
+  // ni "Polaco" es "la" (comparar por subcadena daba esos falsos positivos).
+  const words = v.split(/[^a-z0-9ñáéíóúü]+/).filter(Boolean);
+  return (LANG_ALIASES[pref] ?? [pref]).some((a) => v === a || words.includes(a));
 }
 
 export const AUDIO_LANG_OPTIONS = [
   { id: "", label: "Sin preferencia" },
-  { id: "es", label: "Español" },
+  { id: "es", label: "Español (latino si hay dos)" },
   { id: "en", label: "Inglés" },
   { id: "pt", label: "Portugués" },
 ];
@@ -27,3 +40,22 @@ export const SUB_LANG_OPTIONS = [
   { id: "es", label: "Español" },
   { id: "en", label: "Inglés" },
 ];
+
+/**
+ * Variante de una pista en español: "lat" (Latinoamérica) o "es" (España).
+ * Sale de la etiqueta de idioma completa (es-419, es-MX / es-ES) o del nombre
+ * que trae la pista en el archivo ("Latino", "Castellano"...). null = no se sabe
+ * (o no es español).
+ */
+export function spanishVariant(lang: string | undefined | null, name?: string | null): "lat" | "es" | null {
+  const l = (lang || "").toLowerCase().trim();
+  const n = (name || "").toLowerCase();
+  const isEs = langMatches(l, "es") || langMatches(n, "es");
+  if (!isEs) return null;
+  // Etiqueta BCP 47: es-ES es España; cualquier otra región (419, MX, AR, US...) es latino.
+  const region = l.match(/^(?:es|spa)[-_]([a-z0-9]+)$/)?.[1];
+  if (region) return region === "es" ? "es" : "lat";
+  if (/latin|\blat\b|latam|m[eé]xic|neutro|hispanoam/.test(n)) return "lat";
+  if (/castellano|castilian|españa|espana|spain|europe|ib[eé]ric|\bcast\b|\besp\b/.test(n)) return "es";
+  return null;
+}
