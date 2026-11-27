@@ -25,6 +25,8 @@ const KIDSPREFS_KEY = "iptv.kidsPrefs.v1";   // + ":<sourceKey>": contenido apto
 const KIDSTIMER_KEY = "iptv.kidsTimer.v1";   // fin del temporizador del modo Felix (ms epoch)
 const REMOTECODE_KEY = "iptv.remoteCode.v1"; // código fijo del control remoto por celular
 const EPGAUTO_KEY = "iptv.epgAuto.v1";       // corrección horaria automática de la guía (on/off)
+const TITLEAUDIO_KEY = "iptv.titleAudio.v1"; // audio elegido por película / serie
+const TITLEAUDIO_MAX = 500;
 const PREFAUDIO_KEY = "iptv.prefAudio.v1";   // idioma preferido de audio ("" = sin preferencia)
 const PREFSUBS_KEY = "iptv.prefSubs.v1";     // subtítulos preferidos ("" | "off" | código de idioma)
 const GROUPVARIANTS_KEY = "iptv.groupVariants.v1"; // agrupar las versiones (idioma/calidad) de un mismo título
@@ -32,6 +34,9 @@ const GROUPVARIANTS_KEY = "iptv.groupVariants.v1"; // agrupar las versiones (idi
 function genId(): string {
   return `src-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
 }
+
+/** Pista de audio elegida para un título: idioma (si la pista lo dice) y posición. */
+export interface TitleAudio { lang: string; index: number; t: number }
 
 /** Código del control remoto: 8 símbolos al azar (unas 10^12 combinaciones). */
 function genRemoteCode(): string {
@@ -338,6 +343,11 @@ interface AppState {
   allowedFormats: string[] | null;
   /** Idioma preferido de audio ("" = el que venga). */
   prefAudioLang: string;
+  /**
+   * Audio que el usuario eligió en cada título (clave: película o serie
+   * entera). Gana sobre el idioma preferido general.
+   */
+  titleAudio: Record<string, TitleAudio>;
   /** Subtítulos preferidos: "" sin preferencia, "off" apagados, o idioma. */
   prefSubLang: string;
   /** Una tarjeta por título juntando sus versiones de idioma/calidad. */
@@ -394,6 +404,7 @@ interface AppState {
   setEpgOffsetH: (h: number) => void;
   setEpgAutoOn: (on: boolean) => void;
   setPrefAudioLang: (lang: string) => void;
+  setTitleAudio: (key: string, pick: { lang: string; index: number }) => void;
   setPrefSubLang: (lang: string) => void;
   setGroupVariants: (on: boolean) => void;
   setCatPrefs: (section: CatSection, prefs: SectionCatPrefs) => void;
@@ -437,6 +448,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   epgAutoOn: (() => { try { return localStorage.getItem(EPGAUTO_KEY) !== "0"; } catch { return true; } })(),
   epgAutoMs: 0,
   allowedFormats: null,
+  titleAudio: (() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(TITLEAUDIO_KEY) || "{}");
+      return v && typeof v === "object" ? v : {};
+    } catch { return {}; }
+  })(),
   prefAudioLang: (() => { try { return localStorage.getItem(PREFAUDIO_KEY) ?? ""; } catch { return ""; } })(),
   prefSubLang: (() => { try { return localStorage.getItem(PREFSUBS_KEY) ?? ""; } catch { return ""; } })(),
   groupVariants: (() => { try { return localStorage.getItem(GROUPVARIANTS_KEY) !== "0"; } catch { return true; } })(),
@@ -701,6 +718,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   setEpgAutoOn: (on) => {
     try { localStorage.setItem(EPGAUTO_KEY, on ? "1" : "0"); } catch { /* ignore */ }
     set({ epgAutoOn: on });
+  },
+
+  setTitleAudio: (key, pick) => {
+    if (!key) return;
+    const next: Record<string, TitleAudio> = { ...get().titleAudio, [key]: { ...pick, t: Date.now() } };
+    // Tope: se olvidan los más viejos.
+    const keys = Object.keys(next);
+    if (keys.length > TITLEAUDIO_MAX) {
+      keys.sort((a, b) => next[a].t - next[b].t).slice(0, keys.length - TITLEAUDIO_MAX).forEach((k) => { delete next[k]; });
+    }
+    try { localStorage.setItem(TITLEAUDIO_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+    set({ titleAudio: next });
   },
 
   setPrefAudioLang: (lang) => {

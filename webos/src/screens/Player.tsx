@@ -62,6 +62,32 @@ function resLabel(w: number, h: number): string {
   return "";
 }
 
+/**
+ * Qué pista de audio poner al arrancar, dados los idiomas de las pistas.
+ * Orden: modo Felix (español) → lo que el usuario eligió para ese título →
+ * idioma preferido general. -1 = no tocar.
+ */
+function initialAudioIndex(langs: string[], titleKey: string): number {
+  const st = useAppStore.getState();
+  if (st.kidsMode) return langs.findIndex((l) => langMatches(l, "es"));
+  const saved = titleKey ? st.titleAudio[titleKey] : undefined;
+  if (saved) {
+    const want = saved.lang.toLowerCase().trim();
+    if (want && !want.startsWith("und")) {
+      const norm = langs.map((l) => (l || "").toLowerCase().trim());
+      // Dos pistas con el mismo idioma (latino / castellano): si en la misma
+      // posición sigue estando ese idioma, es la que eligió.
+      if (norm[saved.index] === want) return saved.index;
+      const i = norm.indexOf(want);
+      if (i >= 0) return i;
+    } else if (saved.index < langs.length) {
+      // Pistas sin idioma: lo único que tenemos es la posición.
+      return saved.index;
+    }
+  }
+  return st.prefAudioLang ? langs.findIndex((l) => langMatches(l, st.prefAudioLang)) : -1;
+}
+
 export function Player() {
   const [params] = useSearchParams();
   const url = params.get("url") ?? "";
@@ -76,6 +102,9 @@ export function Player() {
     ?? (location.state as PlayerRouteState | null)
     ?? {};
   const from = rst.from;
+  // Clave para recordar el audio: la película, o la serie entera (no el episodio).
+  const audioKey = rst.fav?.id ?? rst.cid ?? "";
+  const setTitleAudio = useAppStore((s) => s.setTitleAudio);
   // navegación normal + fallback por hash para el HashRouter de webOS.
   const goBack = () => {
     persistProgress();
@@ -105,8 +134,10 @@ export function Player() {
   // porque el pipeline anuncia sourceInfo una sola vez al cargar.
   const [embTracks, setEmbTracks] = useState<EmbeddedTrackInfo | null>(null);
   const [embMediaId, setEmbMediaId] = useState<string | null>(null);
+  const [embAudIdx, setEmbAudIdx] = useState(0);
   useEffect(() => {
     if (!IS_WEBOS) return;
+    setEmbAudIdx(0);
     let cancel: (() => void) | undefined;
     let tries = 0;
     let langApplied = false;
@@ -128,15 +159,12 @@ export function Player() {
           // En modo Felix se fuerza español latino sin subtítulos (los nenes
           // no leen); fuera del modo rigen las preferencias del usuario.
           const st = useAppStore.getState();
-          const prefAudioLang = st.kidsMode ? "es" : st.prefAudioLang;
           const prefSubLang = st.kidsMode ? "off" : st.prefSubLang;
           window.setTimeout(() => {
             let touched = false;
-            if (prefAudioLang) {
-              const a = t.audio.find((x) => langMatches(x.language, prefAudioLang));
-              // index 0 suele ser la pista por defecto: no tocar de gusto.
-              if (a && a.index > 0) { selectTrack(id, "audio", a.index); touched = true; }
-            }
+            const ai = initialAudioIndex(t.audio.map((x) => x.language ?? ""), audioKey);
+            // index 0 suele ser la pista por defecto: no tocar de gusto.
+            if (ai > 0) { selectTrack(id, "audio", t.audio[ai].index); setEmbAudIdx(ai); touched = true; }
             if (prefSubLang && prefSubLang !== "off") {
               const s = t.subs.find((x) => langMatches(x.language, prefSubLang));
               if (s) { selectTrack(id, "text", s.index); setSubtitleEnable(id, true); touched = true; }
@@ -260,12 +288,9 @@ export function Player() {
       // En modo Felix: español latino y sin subtítulos, siempre.
       const applyLangPrefs = (h: Hls) => {
         const st = useAppStore.getState();
-        const prefAudioLang = st.kidsMode ? "es" : st.prefAudioLang;
         const prefSubLang = st.kidsMode ? "off" : st.prefSubLang;
-        if (prefAudioLang) {
-          const i = h.audioTracks.findIndex((t) => langMatches(t.lang ?? t.name, prefAudioLang));
-          if (i >= 0 && h.audioTrack !== i) h.audioTrack = i;
-        }
+        const ai = initialAudioIndex(h.audioTracks.map((t) => t.lang || t.name || ""), audioKey);
+        if (ai >= 0 && h.audioTrack !== ai) h.audioTrack = ai;
         if (prefSubLang === "off") h.subtitleTrack = -1;
         else if (prefSubLang) {
           const i = h.subtitleTracks.findIndex((t) => langMatches(t.lang ?? t.name, prefSubLang));
@@ -577,7 +602,10 @@ export function Player() {
               ) : null}
             </div>
           </div>
-          {tracksOpen ? <TrackSheet hls={hls} video={videoRef.current} embedded={embTracks} embeddedMediaId={embMediaId} onClose={() => { setTracksOpen(false); focusWhenReady("PL_TRACKS"); }} /> : null}
+          {tracksOpen ? <TrackSheet hls={hls} video={videoRef.current} embedded={embTracks} embeddedMediaId={embMediaId}
+            embeddedAudioIndex={embAudIdx}
+            onAudioPicked={(lang, index) => { setEmbAudIdx(index); if (audioKey) setTitleAudio(audioKey, { lang, index }); }}
+            onClose={() => { setTracksOpen(false); focusWhenReady("PL_TRACKS"); }} /> : null}
           {showNext ? (
             <div className="ply-next">
               <div className="ply-next-t">Fin del episodio</div>

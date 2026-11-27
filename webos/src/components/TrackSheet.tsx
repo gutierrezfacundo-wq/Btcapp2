@@ -87,6 +87,8 @@ export function TrackSheet({
   video,
   embedded,
   embeddedMediaId,
+  embeddedAudioIndex,
+  onAudioPicked,
   onClose,
 }: {
   hls: Hls | null;
@@ -94,6 +96,10 @@ export function TrackSheet({
   /** Pistas embebidas observadas por el Player vía el pipeline de webOS. */
   embedded?: EmbeddedTrackInfo | null;
   embeddedMediaId?: string | null;
+  /** Pista de audio embebida que el Player ya dejó puesta al arrancar. */
+  embeddedAudioIndex?: number;
+  /** El usuario eligió un audio: el Player lo recuerda para ese título. */
+  onAudioPicked?: (lang: string, index: number) => void;
   onClose: () => void;
 }) {
   const [, setTick] = useState(0);
@@ -101,7 +107,7 @@ export function TrackSheet({
   const subtitleScale = useAppStore((s) => s.subtitleScale);
   const setSubtitleScale = useAppStore((s) => s.setSubtitleScale);
   // El pipeline no reporta la selección actual: la llevamos localmente.
-  const [embAud, setEmbAud] = useState(0);
+  const [embAud, setEmbAud] = useState(embeddedAudioIndex ?? 0);
   const [embSub, setEmbSub] = useState(-1);
 
   // Back cierra la hoja — capa más profunda de la pila.
@@ -177,6 +183,7 @@ export function TrackSheet({
       selected: hls.audioTrack === i,
       apply: () => {
         hls.audioTrack = i;
+        onAudioPicked?.(t.lang || t.name || "", i);
       },
     }));
     subs = [
@@ -205,6 +212,7 @@ export function TrackSheet({
         if (!mediaId) return;
         selectTrack(mediaId, "audio", i);
         setEmbAud(i);
+        onAudioPicked?.(t.language || "", i);
         nudgePlay();
       },
     }));
@@ -241,6 +249,7 @@ export function TrackSheet({
         a.forEach((x, j) => {
           x.enabled = j === i;
         });
+        onAudioPicked?.(t.language || "", i);
       },
     }));
     subs = [
