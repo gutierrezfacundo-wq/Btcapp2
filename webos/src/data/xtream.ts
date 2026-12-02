@@ -10,6 +10,7 @@ import type {
 } from "./types";
 import { fetchJson } from "./http";
 import { loadCatalogStream } from "./parseClient";
+import { fnvString } from "./fnv";
 import { categoryIndex } from "./xtreamMap";
 import {
   xtreamPlayerApi,
@@ -198,10 +199,25 @@ export async function loadXtreamLive(
 }
 
 /** Carga la seccion Peliculas a demanda. */
+/**
+ * Resultado de bajar una sección. `hash` identifica la respuesta (categorías +
+ * lista); si coincide con `known`, la lista no cambió y `unchanged` es true
+ * (no se parsea nada: la app sigue con lo que ya tenía guardado).
+ */
+export interface SectionLoad { hash: string; unchanged: boolean }
+
+/** Huella compuesta: categorías + respuesta de la lista. */
+function splitKnown(known: string | undefined, catsHash: string): string | undefined {
+  if (!known) return undefined;
+  const [c, list] = known.split("|");
+  return c === catsHash ? list : undefined;
+}
+
 export async function loadXtreamMovies(
   source: Extract<SourceConfig, { kind: "xtream" }>,
   onProgress?: LoadProgress,
-): Promise<Pick<Catalog, "movies" | "movieCategories">> {
+  known?: string,
+): Promise<Pick<Catalog, "movies" | "movieCategories"> & SectionLoad> {
   const base = xtreamPlayerApi(source);
   onProgress?.("Categorías de películas", 1, 2);
   const vodCatsDto = await fetchJson<XtCategoryDto[]>(
@@ -211,15 +227,17 @@ export async function loadXtreamMovies(
   // La respuesta puede pesar decenas de MB: se baja acá y se parsea en un
   // worker para no trabar el control remoto (ver parseClient).
   const vodCats = toCategories(vodCatsDto);
-  const movies = await loadCatalogStream<Movie>(`${base}&action=get_vod_streams`, LONG_TIMEOUT, { kind: "movies", cats: vodCats, source });
-  return { movies, movieCategories: vodCats };
+  const catsHash = fnvString(JSON.stringify(vodCats));
+  const r = await loadCatalogStream<Movie>(`${base}&action=get_vod_streams`, LONG_TIMEOUT, { kind: "movies", cats: vodCats, source }, splitKnown(known, catsHash));
+  return { movies: r.items ?? [], movieCategories: vodCats, hash: `${catsHash}|${r.hash}`, unchanged: r.items === null };
 }
 
 /** Carga la seccion Series a demanda. */
 export async function loadXtreamSeries(
   source: Extract<SourceConfig, { kind: "xtream" }>,
   onProgress?: LoadProgress,
-): Promise<Pick<Catalog, "series" | "seriesCategories">> {
+  known?: string,
+): Promise<Pick<Catalog, "series" | "seriesCategories"> & SectionLoad> {
   const base = xtreamPlayerApi(source);
   onProgress?.("Categorías de series", 1, 2);
   const seriesCatsDto = await fetchJson<XtCategoryDto[]>(
@@ -227,8 +245,9 @@ export async function loadXtreamSeries(
   );
   onProgress?.("Series", 2, 2);
   const seriesCats = toCategories(seriesCatsDto);
-  const series = await loadCatalogStream<SeriesInfo>(`${base}&action=get_series`, LONG_TIMEOUT, { kind: "series", cats: seriesCats });
-  return { series, seriesCategories: seriesCats };
+  const catsHash = fnvString(JSON.stringify(seriesCats));
+  const r = await loadCatalogStream<SeriesInfo>(`${base}&action=get_series`, LONG_TIMEOUT, { kind: "series", cats: seriesCats }, splitKnown(known, catsHash));
+  return { series: r.items ?? [], seriesCategories: seriesCats, hash: `${catsHash}|${r.hash}`, unchanged: r.items === null };
 }
 
 /** Carga TODO el catalogo (compat M3U; uso desafiante en TV con listas grandes). */
@@ -237,9 +256,9 @@ export async function loadXtreamCatalog(
   onProgress?: LoadProgress,
 ): Promise<Catalog> {
   const live = await loadXtreamLive(source, (s, c) => onProgress?.(s, c, 6));
-  const movies = await loadXtreamMovies(source, (s, c) => onProgress?.(s, c + 2, 6));
-  const series = await loadXtreamSeries(source, (s, c) => onProgress?.(s, c + 4, 6));
-  return { ...live, ...movies, ...series };
+  const { movies, movieCategories } = await loadXtreamMovies(source, (s, c) => onProgress?.(s, c + 2, 6));
+  const { series, seriesCategories } = await loadXtreamSeries(source, (s, c) => onProgress?.(s, c + 4, 6));
+  return { ...live, movies, movieCategories, series, seriesCategories };
 }
 
 /** Metadatos del detalle de película (get_vod_info), mejor esfuerzo. */

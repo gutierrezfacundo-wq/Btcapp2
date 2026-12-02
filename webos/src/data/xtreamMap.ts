@@ -7,6 +7,7 @@
 import type { Movie, SeriesInfo, SourceConfig } from "./types";
 import { xtreamStreamMovie } from "./types";
 import { addVariantFields, assignVariantGroups } from "./variants";
+import { searchKey } from "./searchKey";
 
 export type XtreamSource = Extract<SourceConfig, { kind: "xtream" }>;
 
@@ -59,6 +60,7 @@ export function mapMovie(d: XtMovieDto, source: XtreamSource, catName: (id: stri
   return addVariantFields<Movie>({
     id: `xt-vod-${d.stream_id}`,
     name: d.name,
+    sk: searchKey(d.name || ""),
     streamUrl: xtreamStreamMovie(source, d.stream_id, d.container_extension || "mp4"),
     posterUrl: d.stream_icon || undefined,
     category: catName(d.category_id),
@@ -67,6 +69,7 @@ export function mapMovie(d: XtMovieDto, source: XtreamSource, catName: (id: stri
     year: d.releaseDate,
     addedAt: d.added ? Number(d.added) || undefined : undefined,
     genre: d.genre || undefined,
+    gk: d.genre ? d.genre.toLowerCase() : undefined,
   });
 }
 
@@ -74,12 +77,14 @@ export function mapSeries(d: XtSeriesDto, catName: (id: string | undefined) => s
   return addVariantFields<SeriesInfo>({
     id: String(d.series_id),
     name: d.name,
+    sk: searchKey(d.name || ""),
     posterUrl: d.cover || undefined,
     category: catName(d.category_id),
     plot: d.plot,
     year: d.releaseDate ? d.releaseDate.slice(0, 4) : undefined,
     addedAt: d.last_modified ? Number(d.last_modified) || undefined : undefined,
     genre: d.genre || undefined,
+    gk: d.genre ? d.genre.toLowerCase() : undefined,
   });
 }
 

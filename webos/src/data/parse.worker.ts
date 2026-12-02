@@ -11,13 +11,14 @@
 import { mapCatalogList, type CatalogJob } from "./xtreamMap";
 import { parseXmltvChunked } from "./xmltv";
 import type { EpgProgram } from "./types";
+import { Fnv } from "./fnv";
 
 export type XmltvJob = { kind: "xmltv"; keep: string[] | null; fromMs: number; toMs: number };
 export type WorkerJob = CatalogJob | XmltvJob;
 
 type Request =
   | { type: "ping"; id: number }
-  | { type: "begin"; id: number; job: WorkerJob }
+  | { type: "begin"; id: number; job: WorkerJob; known?: string }
   | { type: "chunk"; id: number; buf: ArrayBuffer }
   | { type: "end"; id: number }
   | { type: "abort"; id: number };
@@ -30,7 +31,7 @@ const ctx = self as unknown as {
   onmessage: ((e: MessageEvent<Request>) => void) | null;
 };
 
-const jobs = new Map<number, { job: WorkerJob; decoder: TextDecoder; parts: string[] }>();
+const jobs = new Map<number, { job: WorkerJob; decoder: TextDecoder; parts: string[]; fnv: Fnv; known?: string }>();
 
 ctx.onmessage = (e) => {
   const msg = e.data;
@@ -39,11 +40,14 @@ ctx.onmessage = (e) => {
       ctx.postMessage({ type: "pong", id: msg.id });
       return;
     case "begin":
-      jobs.set(msg.id, { job: msg.job, decoder: new TextDecoder("utf-8"), parts: [] });
+      jobs.set(msg.id, { job: msg.job, decoder: new TextDecoder("utf-8"), parts: [], fnv: new Fnv(), known: msg.known });
       return;
     case "chunk": {
       const j = jobs.get(msg.id);
-      if (j) j.parts.push(j.decoder.decode(new Uint8Array(msg.buf), { stream: true }));
+      if (!j) return;
+      const bytes = new Uint8Array(msg.buf);
+      j.fnv.update(bytes);
+      j.parts.push(j.decoder.decode(bytes, { stream: true }));
       return;
     }
     case "abort":
@@ -53,6 +57,17 @@ ctx.onmessage = (e) => {
       const j = jobs.get(msg.id);
       jobs.delete(msg.id);
       if (!j) return;
+      // Huella de la respuesta: si es la misma que ya tiene la app (guardada
+      // de la vez anterior), no hace falta parsear ni mandar nada.
+      const hash = j.fnv.hex();
+      if (j.job.kind !== "xmltv") {
+        ctx.postMessage({ type: "hash", id: msg.id, hash });
+        if (j.known && j.known === hash) {
+          j.parts.length = 0;
+          ctx.postMessage({ type: "done", id: msg.id });
+          return;
+        }
+      }
       j.parts.push(j.decoder.decode());
       const text = j.parts.join("");
       j.parts.length = 0;

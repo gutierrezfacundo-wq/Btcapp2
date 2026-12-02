@@ -12,6 +12,7 @@ import { TopBar } from "../components/TopBar";
 import { Hints } from "../components/Hints";
 import { useRailNav } from "../hooks/useRailNav";
 import { useBack } from "../navigation/backStack";
+import { searchKey } from "../data/searchKey";
 
 const MAX_PER_GROUP = 10;   // vista "Todo": pocos por sección
 const MAX_FILTERED = 60;    // ficha específica: lista larga
@@ -78,7 +79,7 @@ export function Search() {
   const [query, setQuery] = useState(lastSearch.query);
   const [kind, setKind] = useState<Kind>(lastSearch.kind);
   const deferred = useDeferredValue(query);
-  const q = deferred.trim().toLowerCase();
+  const q = searchKey(deferred.trim());
   useEffect(() => { lastSearch = { query, kind }; }, [query, kind]);
 
   const { ref, focusKey } = useFocusable({ trackChildren: true, focusKey: "SEARCH" });
@@ -113,9 +114,10 @@ export function Search() {
   const hSer = useMemo(() => new Set(catPrefs.series.hidden), [catPrefs]);
 
   // Nombres en minúsculas, calculados una vez por catálogo y no en cada tecla.
-  const liveLc = useMemo(() => catalog.liveChannels.map((c) => c.name.toLowerCase()), [catalog.liveChannels]);
-  const moviesLc = useMemo(() => catalog.movies.map((m) => m.name.toLowerCase()), [catalog.movies]);
-  const seriesLc = useMemo(() => catalog.series.map((x) => x.name.toLowerCase()), [catalog.series]);
+  // Sin tildes: "accion" encuentra "Acción". Películas y series ya lo traen del worker.
+  const liveLc = useMemo(() => catalog.liveChannels.map((c) => searchKey(c.name)), [catalog.liveChannels]);
+  const moviesLc = useMemo(() => catalog.movies.map((m) => m.sk ?? searchKey(m.name)), [catalog.movies]);
+  const seriesLc = useMemo(() => catalog.series.map((x) => x.sk ?? searchKey(x.name)), [catalog.series]);
 
   const cap = kind === "all" ? MAX_PER_GROUP : MAX_FILTERED;
   const channels = useMemo(() => (q.length < 2 || (kind !== "all" && kind !== "live") ? [] : takeMatching(catalog.liveChannels, liveLc, q, cap,

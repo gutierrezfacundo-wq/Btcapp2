@@ -20,6 +20,8 @@ import { TrackSheet } from "../components/TrackSheet";
 import { FocusZone } from "../components/FocusZone";
 import { useBack } from "../navigation/backStack";
 import { focusWhenReady, restoreFocus } from "../navigation/focusMemory";
+import { searchKey } from "../data/searchKey";
+import { sortedView, warmSortedViews } from "../data/vodSort";
 
 type Tab = "live" | "movies" | "series" | "favorites";
 // Listas y grilla VOD se virtualizan (VirtualList): se renderizan completas sin tope.
@@ -203,7 +205,8 @@ export function Home() {
 
   // El input se actualiza al instante; el filtrado (caro) se difiere para no trabar el tipeo.
   const deferredQuery = useDeferredValue(query);
-  const q = deferredQuery.trim().toLowerCase();
+  // Sin tildes ni mayúsculas, igual que la clave `sk` de cada título.
+  const q = searchKey(deferredQuery.trim());
 
   // Orden de la grilla VOD: por defecto (proveedor) / recientes / año / A-Z.
   const [sortMode, setSortMode] = useState<SortMode>(() => gridMemory[tab]?.sortMode ?? "default");
@@ -222,7 +225,8 @@ export function Home() {
     if (!src.length) return [];
     const count = new Map<string, { label: string; n: number }>();
     for (const it of src) {
-      for (const raw of (it.genre ?? "").split(/[,/|]/)) {
+      if (!it.genre) continue;
+      for (const raw of it.genre.split(/[,/|]/)) {
         const label = raw.trim();
         if (label.length < 2) continue;
         const k = label.toLowerCase();
@@ -236,15 +240,6 @@ export function Home() {
       .slice(0, 24)
       .map((e) => e.label);
   }, [vodSource]);
-  const collator = useMemo(() => new Intl.Collator("es", { sensitivity: "base" }), []);
-  const applySort = useCallback(<T extends { name: string; year?: string; addedAt?: number }>(list: T[]): T[] => {
-    if (sortMode === "default") return list;
-    const out = [...list];
-    if (sortMode === "recent") out.sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0));
-    else if (sortMode === "year") out.sort((a, b) => (Number(b.year?.slice(0, 4)) || 0) - (Number(a.year?.slice(0, 4)) || 0));
-    else out.sort((a, b) => collator.compare(a.name, b.name));
-    return out;
-  }, [sortMode, collator]);
   // En "Todas" también se excluye el contenido de las categorías ocultas.
   // En modo Felix solo pasa lo apto (categoría apta o título marcado).
   const liveFiltered = useMemo(() => {
@@ -254,30 +249,37 @@ export function Home() {
       : catalog.liveChannels;
     const byCat = category ? all.filter((c) => c.groupTitle === category)
       : hiddenCats.size ? all.filter((c) => !hiddenCats.has(c.groupTitle ?? "")) : all;
-    return q ? byCat.filter((c) => c.name.toLowerCase().includes(q)) : byCat;
+    return q ? byCat.filter((c) => searchKey(c.name).includes(q)) : byCat;
   }, [tab, catalog.liveChannels, category, q, hiddenCats, kidsMode, kidsCats, kidsItems]);
-  const moviesFiltered = useMemo(() => {
-    if (tab !== "movies") return [];
-    const all = kidsMode
-      ? catalog.movies.filter((m) => kidsCats.has(m.category ?? "") || kidsItems.has(m.id))
-      : catalog.movies;
-    const byCat = category ? all.filter((m) => m.category === category)
-      : hiddenCats.size ? all.filter((m) => !hiddenCats.has(m.category ?? "")) : all;
-    const g = genre?.toLowerCase();
-    const byGenre = g ? byCat.filter((m) => (m.genre ?? "").toLowerCase().includes(g)) : byCat;
-    return applySort(q ? byGenre.filter((m) => m.name.toLowerCase().includes(q)) : byGenre);
-  }, [tab, catalog.movies, category, q, applySort, hiddenCats, kidsMode, kidsCats, kidsItems, genre]);
-  const seriesFiltered = useMemo(() => {
-    if (tab !== "series") return [];
-    const all = kidsMode
-      ? catalog.series.filter((s) => kidsCats.has(s.category ?? "") || kidsItems.has(s.id))
-      : catalog.series;
-    const byCat = category ? all.filter((s) => s.category === category)
-      : hiddenCats.size ? all.filter((s) => !hiddenCats.has(s.category ?? "")) : all;
-    const g = genre?.toLowerCase();
-    const byGenre = g ? byCat.filter((s) => (s.genre ?? "").toLowerCase().includes(g)) : byCat;
-    return applySort(q ? byGenre.filter((s) => s.name.toLowerCase().includes(q)) : byGenre);
-  }, [tab, catalog.series, category, q, applySort, hiddenCats, kidsMode, kidsCats, kidsItems, genre]);
+  // Lo que se puede mostrar (modo Felix) va en su propio memo: así su orden
+  // queda guardado (sortedView) y no se recalcula con cada filtro.
+  const moviesAll = useMemo(() => !kidsMode ? catalog.movies
+    : catalog.movies.filter((m) => kidsCats.has(m.category ?? "") || kidsItems.has(m.id)),
+  [catalog.movies, kidsMode, kidsCats, kidsItems]);
+  const seriesAll = useMemo(() => !kidsMode ? catalog.series
+    : catalog.series.filter((s) => kidsCats.has(s.category ?? "") || kidsItems.has(s.id)),
+  [catalog.series, kidsMode, kidsCats, kidsItems]);
+  // Los órdenes de la sección que se está mirando se preparan en momentos libres.
+  useEffect(() => {
+    const list = tab === "movies" ? moviesAll : tab === "series" ? seriesAll : null;
+    return list && list.length ? warmSortedViews(list) : undefined;
+  }, [tab, moviesAll, seriesAll]);
+  // Orden primero (guardado por lista) y después los filtros: filtrar una
+  // lista ordenada conserva el orden, así que cambiar de categoría, género o
+  // búsqueda no vuelve a ordenar todo.
+  const filterVod = useCallback(<T extends { name: string; sk?: string; gk?: string; category?: string; genre?: string; vTitle?: string; year?: string; addedAt?: number }>(all: readonly T[]): T[] => {
+    let out = sortedView(all, sortMode) as T[];
+    if (category) out = out.filter((m) => m.category === category);
+    else if (hiddenCats.size) out = out.filter((m) => !hiddenCats.has(m.category ?? ""));
+    if (genre) {
+      const g = genre.toLowerCase();
+      out = out.filter((m) => (m.gk ?? m.genre?.toLowerCase() ?? "").includes(g));
+    }
+    if (q) out = out.filter((m) => (m.sk ?? searchKey(m.name)).includes(q));
+    return out;
+  }, [sortMode, category, hiddenCats, genre, q]);
+  const moviesFiltered = useMemo(() => (tab !== "movies" ? [] : filterVod(moviesAll)), [tab, moviesAll, filterVod]);
+  const seriesFiltered = useMemo(() => (tab !== "series" ? [] : filterVod(seriesAll)), [tab, seriesAll, filterVod]);
 
   const openSeries = (id: string, name: string) => {
     navigate(`/series/${id}?name=${encodeURIComponent(name)}`);

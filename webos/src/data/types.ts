@@ -35,6 +35,10 @@ export interface Movie {
   vYear?: string;
   /** Número de grupo de versiones (mismo número = mismo título). */
   vg?: number;
+  /** Nombre para buscar (minúsculas, sin tildes): ver data/searchKey. */
+  sk?: string;
+  /** Género en minúsculas, para filtrar sin convertir en cada cambio. */
+  gk?: string;
 }
 
 export interface SeriesInfo {
@@ -58,6 +62,10 @@ export interface SeriesInfo {
   vYear?: string;
   /** Número de grupo de versiones (mismo número = mismo título). */
   vg?: number;
+  /** Nombre para buscar (minúsculas, sin tildes): ver data/searchKey. */
+  sk?: string;
+  /** Género en minúsculas, para filtrar sin convertir en cada cambio. */
+  gk?: string;
 }
 
 /** Metadatos del detalle de serie (de get_series_info.info). */

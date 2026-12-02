@@ -16,11 +16,13 @@ import { mapCatalogList, type CatalogJob } from "./xtreamMap";
 import { parseXmltvChunked } from "./xmltv";
 import { fetchChunks, HttpError } from "./http";
 import type { EpgProgram } from "./types";
+import { Fnv } from "./fnv";
 
 const INVALID_JSON = "El servidor devolvió una respuesta inválida (no es JSON). ¿Credenciales correctas?";
 
 type WorkerMsg =
   | { type: "pong"; id: number }
+  | { type: "hash"; id: number; hash: string }
   | { type: "batch"; id: number; items: unknown[] }
   | { type: "epg"; id: number; entries: [string, EpgProgram[]][] }
   | { type: "done"; id: number }
@@ -99,6 +101,7 @@ function streamThroughWorker(
   timeoutMs: number,
   job: WorkerJob,
   onMsg: (m: WorkerMsg) => void,
+  known?: string,
 ): Promise<void> {
   const id = nextId++;
   const download = new AbortController();
@@ -129,7 +132,7 @@ function streamThroughWorker(
     activeJobs.add(finish);
     w.addEventListener("message", handler);
 
-    w.postMessage({ type: "begin", id, job });
+    w.postMessage({ type: "begin", id, job, known });
     fetchChunks(url, timeoutMs, (chunk) => {
       if (settled) return;
       // Transferir requiere un buffer propio y completo.
@@ -151,37 +154,51 @@ function streamThroughWorker(
 }
 
 /** Respaldo: baja y decodifica de a pedazos en el hilo principal. */
-async function fetchTextChunked(url: string, timeoutMs: number): Promise<string> {
+async function fetchTextChunked(url: string, timeoutMs: number, fnv?: Fnv): Promise<string> {
   const decoder = new TextDecoder("utf-8");
   const parts: string[] = [];
-  await fetchChunks(url, timeoutMs, (chunk) => parts.push(decoder.decode(chunk, { stream: true })));
+  await fetchChunks(url, timeoutMs, (chunk) => {
+    fnv?.update(chunk);
+    parts.push(decoder.decode(chunk, { stream: true }));
+  });
   parts.push(decoder.decode());
   return parts.join("");
 }
 
+/**
+ * Resultado de bajar películas o series. `items` es null cuando la respuesta
+ * es idéntica a la de huella `known` (lo que la app ya tiene guardado).
+ */
+export interface CatalogStreamResult<T> { items: T[] | null; hash: string }
+
 /** Películas o series de Xtream: baja, parsea y arma los objetos. */
-export async function loadCatalogStream<T>(url: string, timeoutMs: number, job: CatalogJob): Promise<T[]> {
+export async function loadCatalogStream<T>(url: string, timeoutMs: number, job: CatalogJob, known?: string): Promise<CatalogStreamResult<T>> {
   const w = await getWorker();
   if (w) {
     const out: T[] = [];
+    let hash = "";
     try {
       await streamThroughWorker(w, url, timeoutMs, job, (m) => {
-        if (m.type === "batch") for (const it of m.items) out.push(it as T);
-      });
-      return out;
+        if (m.type === "hash") hash = m.hash;
+        else if (m.type === "batch") for (const it of m.items) out.push(it as T);
+      }, known);
+      return { items: known && hash === known ? null : out, hash };
     } catch (e) {
       if (!(e instanceof WorkerCrash)) throw e; // error de red, JSON inválido: error real
       disableWorker(); // se cayó: se reintenta abajo, en el hilo principal
     }
   }
-  const text = await fetchTextChunked(url, timeoutMs);
+  const fnv = new Fnv();
+  const text = await fetchTextChunked(url, timeoutMs, fnv);
+  const hash = fnv.hex();
+  if (known && hash === known) return { items: null, hash };
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     throw new HttpError(INVALID_JSON);
   }
-  return mapCatalogList(job, parsed) as T[];
+  return { items: mapCatalogList(job, parsed) as T[], hash };
 }
 
 /** Guía XMLTV: baja y parsea solo los canales y la ventana de tiempo pedidos. */

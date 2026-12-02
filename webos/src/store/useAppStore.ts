@@ -1,10 +1,12 @@
 import { create } from "zustand";
-import type { Catalog, EpgProgram, MediaKind, SavedSource, SourceConfig } from "../data/types";
+import type { Catalog, EpgProgram, MediaKind, Movie, SavedSource, SeriesInfo, SourceConfig } from "../data/types";
 import { xtreamXmltvUrl } from "../data/types";
 import { loadM3uCatalog } from "../data/m3uCatalog";
 import { loadAccountInfo, loadXtreamLive, loadXtreamMovies, loadXtreamSeries } from "../data/xtream";
 import { loadXmltvStream, warmUpParser } from "../data/parseClient";
 import { randomCode } from "../data/randomCode";
+import { readVodCache, touchVodCache, writeVodCache } from "../data/vodCache";
+import { fnvString } from "../data/fnv";
 
 const SOURCE_KEY = "iptv.source.v1";          // legacy (fuente unica) — se migra
 const SOURCES_KEY = "iptv.sources.v1";        // nuevo: array de listas guardadas
@@ -136,6 +138,49 @@ const inflight: Partial<Record<Section, SectionJob>> = {};
 /** Sube con cada reload(): el trabajo de fondo de una carga anterior (otra
  *  lista) no pisa el catálogo de la actual. */
 let loadGeneration = 0;
+
+// ===== Copia local de películas y series (ver data/vodCache) =====
+
+/** Clave de la copia: lista + sección. La contraseña entra como huella porque
+ *  los links de cada título la llevan adentro: si cambia, la copia no sirve. */
+function vodKey(s: SourceConfig, section: Section): string {
+  return `${section}|${sourceKeyOf(s)}|${s.kind === "xtream" ? fnvString(s.password) : ""}`;
+}
+
+/** Huella de lo que hay en el catálogo de cada sección (vino de la copia o de la red). */
+const vodKnown: Partial<Record<Section, { key: string; hash: string }>> = {};
+/** La sección se mostró desde la copia: falta preguntarle al proveedor si cambió. */
+const vodStale: Partial<Record<Section, boolean>> = {};
+/** Lectura de la copia en curso: una descarga pedida mientras tanto la espera. */
+let vodPrime: Promise<void> | null = null;
+
+const sectionFields = (section: Section) => section === "movies"
+  ? { list: "movies", cats: "movieCategories" } as const
+  : { list: "series", cats: "seriesCategories" } as const;
+
+/** Muestra películas y series desde la copia local, sin esperar al proveedor. */
+async function primeVodFromCache(source: SourceConfig, stillCurrent: () => boolean): Promise<void> {
+  const { getState: get, setState: set } = useAppStore;
+  if (source.kind !== "xtream") return;
+  for (const section of ["movies", "series"] as const) {
+    if (get().loadedSections[section]) continue;
+    const key = vodKey(source, section);
+    const entry = await readVodCache<Movie & SeriesInfo, Catalog["movieCategories"]>(key);
+    if (!stillCurrent() || !entry || get().loadedSections[section]) continue;
+    const f = sectionFields(section);
+    const job = inflight[section];
+    const wasWaiting = !!job && job.source === source && job.visible;
+    if (job && wasWaiting) job.visible = false; // lo que sigue es actualización de fondo
+    set({
+      catalog: { ...get().catalog, [f.list]: entry.items, [f.cats]: entry.extra },
+      loadedSections: { ...get().loadedSections, [section]: true },
+      ...(wasWaiting ? { loadingStep: null, loadingProgress: null } : {}),
+    });
+    vodKnown[section] = { key, hash: entry.hash };
+    vodStale[section] = true;
+    fillHistoryCategories(section, entry.items);
+  }
+}
 
 function sameChannels(a: Catalog["liveChannels"], b: Catalog["liveChannels"]): boolean {
   if (a.length !== b.length || a.length === 0) return false;
@@ -590,6 +635,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ loading: true, error: null });
     }
 
+    // 1b) Películas y series guardadas: se leen ya, en paralelo con la red
+    // del vivo (la descarga de cada sección después solo las actualiza).
+    if (source.kind === "xtream") {
+      const p = primeVodFromCache(source, () => !stale())
+        .catch(() => undefined)
+        .finally(() => { if (vodPrime === p) vodPrime = null; });
+      vodPrime = p;
+    }
+
     // 2) Refrescar de red.
     // En Xtream se carga primero solo el vivo (rápido); películas, series y la
     // guía van después, en segundo plano (loadInBackground).
@@ -813,7 +867,8 @@ function ensureSection(section: Section, opts?: EnsureOpts): Promise<void> {
   const source = s.source;
   if (!source || source.kind !== "xtream") return Promise.resolve();
   const loaded = s.loadedSections[section];
-  if (loaded && !opts?.force) return Promise.resolve();
+  // Mostrada desde la copia local: igual hay que preguntarle al proveedor.
+  if (loaded && !opts?.force && !vodStale[section]) return Promise.resolve();
   const label = section === "movies" ? "Películas" : "Series";
   // Lo pidió alguien que está mirando y todavía no hay nada que mostrar.
   const showNow = !opts?.background && !loaded;
@@ -836,16 +891,39 @@ function ensureSection(section: Section, opts?: EnsureOpts): Promise<void> {
       const onProgress = (step: string, current: number, total: number) => {
         if (job.visible && get().source === source) set({ loadingStep: step, loadingProgress: { current, total } });
       };
+      // Si se está leyendo la copia local, primero eso (es mucho más rápido).
+      if (vodPrime) await vodPrime;
+      if (get().source !== source) return;
+      if (job.visible && get().loadedSections[section]) {
+        job.visible = false;
+        set({ loadingStep: null, loadingProgress: null });
+      }
+      const key = vodKey(source, section);
+      // Huella de lo que ya se muestra: si el proveedor manda lo mismo, no se
+      // parsea ni se re-dibuja nada.
+      const known = get().loadedSections[section] && vodKnown[section]?.key === key ? vodKnown[section]!.hash : undefined;
       const part = section === "movies"
-        ? await loadXtreamMovies(source, onProgress)
-        : await loadXtreamSeries(source, onProgress);
+        ? await loadXtreamMovies(source, onProgress, known)
+        : await loadXtreamSeries(source, onProgress, known);
       if (get().source !== source) return; // cambiaron de lista mientras bajaba
+      vodStale[section] = false;
+      if (part.unchanged) {
+        if (job.visible) set({ loadingStep: null, loadingProgress: null });
+        void touchVodCache(key);
+        return;
+      }
+      const f = sectionFields(section);
+      const list: Array<Movie | SeriesInfo> = "movies" in part ? part.movies : part.series;
+      const cats = "movies" in part ? part.movieCategories : part.seriesCategories;
       set({
-        catalog: { ...get().catalog, ...part },
+        catalog: { ...get().catalog, [f.list]: list, [f.cats]: cats },
         loadedSections: { ...get().loadedSections, [section]: true },
         ...(job.visible ? { loadingStep: null, loadingProgress: null } : {}),
       });
-      fillHistoryCategories(section, "movies" in part ? part.movies : part.series);
+      vodKnown[section] = { key, hash: part.hash };
+      fillHistoryCategories(section, list);
+      // Copia local para el próximo arranque, sin apuro.
+      runWhenIdle(() => { void writeVodCache(key, list, cats, part.hash); }, 10000);
     } catch (e) {
       // Si falló la precarga silenciosa no se avisa: al entrar a la sección
       // se reintenta y ahí sí se muestra el error.
@@ -904,7 +982,11 @@ async function loadInBackground(
 ) {
   const { getState: get, setState: set } = useAppStore;
   const stillCurrent = () => gen === loadGeneration && get().source === source;
-  if (source.kind === "xtream") warmUpParser(); // el ping del worker corre mientras esperamos
+  if (source.kind === "xtream") {
+    warmUpParser(); // el ping del worker corre mientras esperamos
+    // La copia local de películas y series (la arrancó reload) va primero.
+    if (vodPrime) await vodPrime;
+  }
   await idle(1500);
   if (!stillCurrent()) return;
   if (source.kind === "xtream") {
