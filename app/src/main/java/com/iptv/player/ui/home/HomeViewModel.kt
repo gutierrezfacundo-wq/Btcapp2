@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -327,6 +328,24 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         else s.catalog.series.filter { kids.allows(it.category, it.id) }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /**
+     * Películas/series listas para agrupar versiones, filtrar por idioma y
+     * ordenar. Se arman fuera del hilo principal, una vez por catálogo.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val movieIndex = displayMovies
+        .mapLatest { list -> withContext(Dispatchers.Default) { VodIndex.movies(list) } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val seriesIndex = displaySeries
+        .mapLatest { list -> withContext(Dispatchers.Default) { VodIndex.series(list) } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Idioma con el que se elige la versión de cada título (modo Felix: español). */
+    val preferLang = combine(prefAudioLang, kidsState) { lang, kids -> if (kids.on) "es" else lang.lowercase().take(2) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
     val displayMovieCategories = combine(state, kidsState) { s, kids ->
         if (!kids.on) s.catalog.movieCategories
         else s.catalog.movieCategories.filter { it.name in kids.categories }
@@ -449,8 +468,8 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         container.playbackController.setLive(channels, index)
     }
 
-    fun playSingle(name: String, url: String, poster: String?) {
-        container.playbackController.setSingle(name, url, poster)
+    fun playSingle(name: String, url: String, poster: String?, titleKey: String? = null) {
+        container.playbackController.setSingle(name, url, poster, titleKey)
     }
 
     fun removeRecent(url: String) {

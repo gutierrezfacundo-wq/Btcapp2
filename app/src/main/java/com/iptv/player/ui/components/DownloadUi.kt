@@ -30,7 +30,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.iptv.player.data.local.DownloadEntity
 import com.iptv.player.data.local.DownloadStatus
-import com.iptv.player.data.model.LanguageVariants
 import com.iptv.player.data.model.Movie
 import com.iptv.player.data.repository.formatBytes
 
@@ -56,9 +55,10 @@ fun MovieOptionsDialog(
     title: String,
     download: DownloadEntity?,
     kidsEnabled: Boolean,
-    /** Otras versiones de idioma del mismo título en el catálogo. */
-    languageVariants: List<Movie> = emptyList(),
+    /** Versiones del mismo título en el catálogo (etiqueta, película), mejor idioma primero. */
+    versions: List<Pair<String, Movie>> = emptyList(),
     onDownloadVariant: (Movie) -> Unit = {},
+    onPlayVariant: (Movie) -> Unit = {},
     onOpenWith: () -> Unit = {},
     onShare: () -> Unit = {},
     onDownload: () -> Unit,
@@ -74,21 +74,27 @@ fun MovieOptionsDialog(
         title = { Text(title, maxLines = 2) },
         text = {
             Column {
+                // Versiones del mismo título (idioma / calidad): verla o bajarla.
+                if (versions.size > 1) {
+                    Text(
+                        "Versiones",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    versions.forEach { (label, v) ->
+                        OptionRow(Icons.Outlined.PlayArrow, "Ver en $label") {
+                            onPlayVariant(v); onDismiss()
+                        }
+                    }
+                }
                 if (download == null) {
                     OptionRow(Icons.Outlined.Download, "Descargar para ver sin internet") {
                         onDownload(); onDismiss()
                     }
                     // El archivo se baja entero con todas sus pistas: "elegir
                     // idioma" es elegir cuál de las versiones del proveedor.
-                    if (languageVariants.size > 1) {
-                        Text(
-                            "Otras versiones disponibles",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 10.dp),
-                        )
-                        languageVariants.forEach { v ->
-                            val label = LanguageVariants.labelOf(v.name) ?: v.name
+                    if (versions.size > 1) {
+                        versions.forEach { (label, v) ->
                             OptionRow(Icons.Outlined.Translate, "Descargar en $label") {
                                 onDownloadVariant(v); onDismiss()
                             }

@@ -36,15 +36,60 @@ class PlaybackManager(
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setLoadControl(loadControl)
             .build()
+            .also { p ->
+                p.addListener(object : androidx.media3.common.Player.Listener {
+                    override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                        applyAudioChoice(p, tracks)
+                    }
+                })
+            }
     }
 
-    fun play(url: String, startPositionMs: Long = 0L) {
+    /** Decide la pista de audio inicial del contenido actual (ver AudioChoice). */
+    private var audioDecider: ((List<AudioChoice.Track>) -> Int)? = null
+    private var audioApplied = false
+
+    /** Pistas de audio en el mismo orden que las muestra el selector de pistas. */
+    internal fun audioTracksOf(tracks: androidx.media3.common.Tracks): List<Pair<androidx.media3.common.Tracks.Group, Int>> =
+        tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
+            .flatMap { g -> (0 until g.length).map { g to it } }
+
+    private fun applyAudioChoice(p: ExoPlayer, tracks: androidx.media3.common.Tracks) {
+        if (audioApplied) return
+        val flat = audioTracksOf(tracks)
+        if (flat.isEmpty()) return // todavía no se conocen las pistas
+        audioApplied = true
+        if (flat.size < 2) return
+        val choice = audioDecider?.invoke(flat.map { (g, i) ->
+            val f = g.getTrackFormat(i)
+            AudioChoice.Track(f.language, f.label)
+        }) ?: -1
+        if (choice !in flat.indices) return
+        val (group, track) = flat[choice]
+        if (group.isTrackSelected(track)) return
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setOverrideForType(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, track))
+            .build()
+    }
+
+    fun play(
+        url: String,
+        startPositionMs: Long = 0L,
+        /** Elige la pista de audio inicial (ver AudioChoice); null = la del reproductor. */
+        decideAudio: ((List<AudioChoice.Track>) -> Int)? = null,
+    ) {
         if (url == currentUrl) {
             _player?.playWhenReady = true
             return
         }
         currentUrl = url
         val p = player
+        audioDecider = decideAudio
+        audioApplied = false
+        // La pista elegida para el contenido anterior no aplica a este.
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_AUDIO)
+            .build()
         // Una descarga local llega como ruta absoluta ("/storage/…"): la
         // convertimos a file:// para que ExoPlayer use el lector de archivos.
         val uri = if (url.startsWith("/")) android.net.Uri.fromFile(java.io.File(url))

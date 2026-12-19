@@ -86,6 +86,7 @@ import com.iptv.player.playback.PlaybackQueue
 import com.iptv.player.ui.LocalEnterPip
 import com.iptv.player.ui.LocalIsInPipMode
 import kotlinx.coroutines.delay
+import com.iptv.player.playback.titleKey
 
 @OptIn(ExperimentalMaterial3Api::class, UnstableApi::class)
 @Composable
@@ -206,7 +207,12 @@ fun PlayerScreen(
     }
 
     if (showTrackSelector) {
-        TrackSelectorSheet(player, onDismiss = { showTrackSelector = false })
+        TrackSelectorSheet(
+            player,
+            onDismiss = { showTrackSelector = false },
+            // Audio elegido a mano: se recuerda para esa película (o la serie entera).
+            onAudioPicked = { track, index -> container.titleAudioStore.save(queue?.titleKey, track, index) },
+        )
     }
 }
 

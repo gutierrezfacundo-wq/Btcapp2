@@ -10,6 +10,7 @@ import com.iptv.player.data.model.EpgProgram
 import com.iptv.player.data.model.MediaKind
 import com.iptv.player.di.AppContainer
 import com.iptv.player.playback.PlaybackQueue
+import com.iptv.player.playback.titleKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,10 +70,17 @@ class PlayerViewModel(private val container: AppContainer) : ViewModel() {
             is PlaybackQueue.Live -> 0L
             else -> container.database.recentDao().get(url)?.positionMs ?: 0L
         }
-        container.playbackManager.play(url, seekTo)
         // Idioma preferido: vale igual para streams y para descargas locales.
         val audio = container.preferencesStore.prefAudioLang.first()
         val subs = container.preferencesStore.prefSubLang.first()
+        val kids = container.preferencesStore.kidsMode.first()
+        // Pista de audio al empezar: la elegida para ese título (película o
+        // serie entera) o, en español, la latina si hay dos.
+        val saved = container.titleAudioStore.get(q.titleKey)
+        val prefer = audio.lowercase().take(2)
+        container.playbackManager.play(url, seekTo) { tracks ->
+            com.iptv.player.playback.AudioChoice.initialIndex(tracks, saved, prefer, kids)
+        }
         if (audio.isNotBlank() || subs.isNotBlank()) {
             container.playbackManager.setPreferredLanguages(audio, subs)
         }

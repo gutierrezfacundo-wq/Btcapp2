@@ -37,6 +37,8 @@ sealed interface PlaybackQueue {
         val name: String,
         val url: String,
         val poster: String?,
+        /** Para recordar el audio elegido: id de la película (null = no se recuerda). */
+        val titleKey: String? = null,
     ) : PlaybackQueue {
         override val title: String get() = name
         override val streamUrl: String get() = url
@@ -69,8 +71,8 @@ class PlaybackController {
         _queue.value = PlaybackQueue.Episodes(episodes, idx, seriesTitle, poster)
     }
 
-    fun setSingle(name: String, url: String, poster: String?) {
-        _queue.value = PlaybackQueue.Single(name, url, poster)
+    fun setSingle(name: String, url: String, poster: String?, titleKey: String? = null) {
+        _queue.value = PlaybackQueue.Single(name, url, poster, titleKey)
     }
 
     fun clear() {

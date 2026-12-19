@@ -2,6 +2,9 @@ package com.iptv.player.data.remote
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 @Serializable
 data class XtreamCategoryDto(
@@ -30,6 +33,11 @@ data class XtreamMovieDto(
     val rating: String? = null,
     @SerialName("plot") val plot: String? = null,
     @SerialName("releaseDate") val releaseDate: String? = null,
+    // Estos tres llegan como texto o como número según el panel: JsonElement
+    // acepta los dos sin romper el parseo de toda la lista.
+    val added: JsonElement? = null,
+    val tmdb: JsonElement? = null,
+    @SerialName("tmdb_id") val tmdbId: JsonElement? = null,
 )
 
 @Serializable
@@ -39,7 +47,18 @@ data class XtreamSeriesDto(
     val cover: String? = null,
     @SerialName("category_id") val categoryId: String? = null,
     val plot: String? = null,
+    @SerialName("releaseDate") val releaseDate: String? = null,
+    @SerialName("last_modified") val lastModified: JsonElement? = null,
+    val tmdb: JsonElement? = null,
+    @SerialName("tmdb_id") val tmdbId: JsonElement? = null,
 )
+
+/** Texto de un campo que puede venir como string, número o null. */
+internal fun JsonElement?.text(): String? = (this as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+/** Número de TMDB si parece válido ("0", "", "null" no cuentan). */
+internal fun tmdbOf(a: JsonElement?, b: JsonElement?): String? =
+    (a.text() ?: b.text())?.takeIf { Regex("^[1-9][0-9]{0,9}$").matches(it) }
 
 @Serializable
 data class XtreamSeriesInfoDto(

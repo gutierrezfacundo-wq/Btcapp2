@@ -30,6 +30,10 @@ data class Movie(
     val plot: String? = null,
     val rating: String? = null,
     val year: String? = null,
+    /** Unix (segundos) de cuando el proveedor lo agregó: orden "Recientes". */
+    val addedAt: Long? = null,
+    /** Número de TMDB, si el proveedor lo manda: une versiones con el nombre traducido. */
+    val tmdb: String? = null,
 )
 
 @Serializable
@@ -39,6 +43,9 @@ data class SeriesInfo(
     val posterUrl: String?,
     val category: String?,
     val plot: String? = null,
+    val year: String? = null,
+    val addedAt: Long? = null,
+    val tmdb: String? = null,
 )
 
 data class Episode(

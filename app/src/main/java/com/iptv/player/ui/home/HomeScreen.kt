@@ -143,6 +143,10 @@ fun HomeScreen(
     val displaySeries by vm.displaySeries.collectAsState()
     val displayMovieCategories by vm.displayMovieCategories.collectAsState()
     val displaySeriesCategories by vm.displaySeriesCategories.collectAsState()
+    val movieIndex by vm.movieIndex.collectAsState()
+    val seriesIndex by vm.seriesIndex.collectAsState()
+    val preferLang by vm.preferLang.collectAsState()
+    var seriesForVersions by remember { mutableStateOf<com.iptv.player.data.model.SeriesInfo?>(null) }
     var showPinSetup by remember { mutableStateOf(false) }
     var showPinVerify by remember { mutableStateOf(false) }
     var channelForKids by remember { mutableStateOf<Channel?>(null) }
@@ -330,10 +334,12 @@ fun HomeScreen(
                         compactRecents = isLandscape,
                     )
                     HomeTab.Movies -> MoviesTab(
-                        movies = displayMovies,
+                        index = movieIndex,
+                        total = displayMovies.size,
                         categories = displayMovieCategories,
+                        prefer = preferLang,
                         onPlay = { movie ->
-                            vm.playSingle(movie.name, movie.streamUrl, movie.posterUrl)
+                            vm.playSingle(movie.name, movie.streamUrl, movie.posterUrl, movie.id)
                             onPlay(movie.streamUrl, movie.name)
                         },
                         onLongPress = { if (!kids.on) movieForOptions = it },
@@ -341,10 +347,12 @@ fun HomeScreen(
                         onRetry = vm::refresh,
                     )
                     HomeTab.Series -> SeriesTab(
-                        series = displaySeries,
+                        index = seriesIndex,
+                        total = displaySeries.size,
                         categories = displaySeriesCategories,
-                        onOpen = onOpenSeries,
-                        onLongPress = { if (!kids.on) seriesForKids = it },
+                        prefer = preferLang,
+                        onOpen = { onOpenSeries(it.id, it.name) },
+                        onLongPress = { if (!kids.on) seriesForVersions = it },
                         loadError = state.catalog.seriesError,
                         onRetry = vm::refresh,
                     )
@@ -426,6 +434,27 @@ fun HomeScreen(
         )
     }
 
+    // Serie mantenida apretada: sus versiones (otro idioma) y marcar para Felix.
+    seriesForVersions?.let { s ->
+        val choices = androidx.compose.runtime.produceState(
+            initialValue = emptyList<Pair<String, com.iptv.player.data.model.SeriesInfo>>(),
+            s.id,
+            seriesIndex,
+        ) {
+            val idx = seriesIndex ?: return@produceState
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                versionChoices(idx, s, preferLang)
+            }
+        }.value
+        VersionsDialog(
+            title = s.name,
+            versions = choices,
+            onOpen = { v -> seriesForVersions = null; onOpenSeries(v.id, v.name) },
+            onKidsMark = { seriesForVersions = null; seriesForKids = s },
+            onDismiss = { seriesForVersions = null },
+        )
+    }
+
     // Opciones de película: descargar / gestionar la descarga / marcar para Felix.
     val optionsMovie = movieForOptions
     if (optionsMovie != null) {
@@ -436,19 +465,21 @@ fun HomeScreen(
             kidsEnabled = !kids.on,
             // Se calcula en segundo plano: recorrer el catálogo entero en el
             // hilo de la UI congelaba la app al abrir el menú (ANR).
-            languageVariants = androidx.compose.runtime.produceState(
-                initialValue = emptyList<Movie>(),
+            versions = androidx.compose.runtime.produceState(
+                initialValue = emptyList<Pair<String, Movie>>(),
                 optionsMovie.id,
-                state.catalog.movies,
+                movieIndex,
             ) {
+                val idx = movieIndex ?: return@produceState
                 value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    com.iptv.player.data.model.LanguageVariants.variantsOf(
-                        optionsMovie,
-                        state.catalog.movies,
-                    )
+                    versionChoices(idx, optionsMovie, preferLang)
                 }
             }.value,
             onDownloadVariant = { v -> vm.downloadMovie(v) },
+            onPlayVariant = { v ->
+                vm.playSingle(v.name, v.streamUrl, v.posterUrl, v.id)
+                onPlay(v.streamUrl, v.name)
+            },
             onOpenWith = {
                 downloadsById[optionsMovie.id]?.localPath?.let {
                     com.iptv.player.download.openWithExternalPlayer(ctx, it, optionsMovie.name)
@@ -465,7 +496,7 @@ fun HomeScreen(
             onRemoveDownload = { confirmDeleteMovie = optionsMovie },
             onPlayLocal = {
                 downloadsById[optionsMovie.id]?.localPath?.let { path ->
-                    vm.playSingle(optionsMovie.name, path, optionsMovie.posterUrl)
+                    vm.playSingle(optionsMovie.name, path, optionsMovie.posterUrl, optionsMovie.id)
                     onPlay(path, optionsMovie.name)
                 }
             },
@@ -579,7 +610,7 @@ private fun ErrorBox(
 }
 
 @Composable
-private fun CategoryChips(
+internal fun CategoryChips(
     categories: List<Category>,
     selected: String?,
     onSelect: (String?) -> Unit,
@@ -894,100 +925,12 @@ private fun RecentCard(
     }
 }
 
-@Composable
-private fun MoviesTab(
-    movies: List<Movie>,
-    categories: List<Category>,
-    onPlay: (Movie) -> Unit,
-    onLongPress: (Movie) -> Unit = {},
-    loadError: String? = null,
-    onRetry: () -> Unit = {},
-) {
-    var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    var query by rememberSaveable { mutableStateOf("") }
-    val filtered = remember(movies, selected, query) {
-        val q = query.trim()
-        movies.filter { m ->
-            (selected == null || m.category == selected) &&
-                (q.isEmpty() || m.name.contains(q, ignoreCase = true))
-        }
-    }
-    Column {
-        ChannelSearchBar(query = query, onQueryChange = { query = it }, placeholder = "Buscar película…")
-        CategoryChips(categories, selected) { selected = it }
-        // Distinguimos "el proveedor no mandó nada" de "tu filtro no encontró nada":
-        // antes ambos casos decían "No hay contenido todavía" y no se sabía qué pasó.
-        if (movies.isEmpty()) SectionProblemBox(
-            what = "películas",
-            loadError = loadError,
-            onRetry = onRetry,
-        )
-        else if (filtered.isEmpty()) EmptyBox()
-        else LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 140.dp),
-            contentPadding = PaddingValues(8.dp),
-        ) {
-            items(filtered, key = { it.id }) { movie ->
-                PosterCard(
-                    title = movie.name,
-                    posterUrl = movie.posterUrl,
-                    onClick = { onPlay(movie) },
-                    onLongClick = { onLongPress(movie) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SeriesTab(
-    series: List<SeriesInfo>,
-    categories: List<Category>,
-    onOpen: (String, String) -> Unit,
-    onLongPress: (SeriesInfo) -> Unit = {},
-    loadError: String? = null,
-    onRetry: () -> Unit = {},
-) {
-    var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    var query by rememberSaveable { mutableStateOf("") }
-    val filtered = remember(series, selected, query) {
-        val q = query.trim()
-        series.filter { s ->
-            (selected == null || s.category == selected) &&
-                (q.isEmpty() || s.name.contains(q, ignoreCase = true))
-        }
-    }
-    Column {
-        ChannelSearchBar(query = query, onQueryChange = { query = it }, placeholder = "Buscar serie…")
-        CategoryChips(categories, selected) { selected = it }
-        if (series.isEmpty()) SectionProblemBox(
-            what = "series",
-            loadError = loadError,
-            onRetry = onRetry,
-        )
-        else if (filtered.isEmpty()) EmptyBox()
-        else LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 140.dp),
-            contentPadding = PaddingValues(8.dp),
-        ) {
-            items(filtered, key = { it.id }) { s ->
-                PosterCard(
-                    title = s.name,
-                    posterUrl = s.posterUrl,
-                    onClick = { onOpen(s.id, s.name) },
-                    onLongClick = { onLongPress(s) },
-                )
-            }
-        }
-    }
-}
-
 /**
  * Sección vacía: explica si fue un error del proveedor o si simplemente no
  * devolvió nada, y permite reintentar sin reiniciar la app.
  */
 @Composable
-private fun SectionProblemBox(what: String, loadError: String?, onRetry: () -> Unit) {
+internal fun SectionProblemBox(what: String, loadError: String?, onRetry: () -> Unit) {
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
@@ -1018,4 +961,56 @@ internal fun EmptyBox() {
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
         Text(stringResource(R.string.empty))
     }
+}
+
+/** Versiones del título (otra que `item`), con su etiqueta, mejor idioma primero. */
+internal fun <T> versionChoices(index: VodIndex<T>, item: T, prefer: String): List<Pair<String, T>> {
+    val pos = index.items.indexOfFirst { it === item }
+    if (pos < 0) return emptyList()
+    val all = index.versionsOf(pos, prefer)
+    if (all.size < 2) return emptyList()
+    return all.mapIndexed { n, i -> (index.versionLabel(i) ?: "Versión ${n + 1}") to index.items[i] }
+}
+
+/** Lista de versiones de una serie para abrir otra, y la opción de Felix. */
+@Composable
+private fun <T> VersionsDialog(
+    title: String,
+    versions: List<Pair<String, T>>,
+    onOpen: (T) -> Unit,
+    onKidsMark: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, maxLines = 2) },
+        text = {
+            Column {
+                if (versions.size > 1) {
+                    Text(
+                        "Versiones",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    versions.forEach { (label, v) ->
+                        androidx.compose.material3.TextButton(onClick = { onOpen(v) }) {
+                            Icon(Icons.Outlined.Translate, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Abrir en $label", modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+                if (onKidsMark != null) {
+                    androidx.compose.material3.TextButton(onClick = onKidsMark) {
+                        Icon(Icons.Outlined.ChildCare, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Modo Felix…", modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cerrar") }
+        },
+    )
 }

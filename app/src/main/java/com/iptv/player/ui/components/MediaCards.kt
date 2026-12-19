@@ -132,6 +132,8 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    /** Marca arriba a la izquierda ("3 versiones", "Latino"). */
+    badge: String? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val isFocused by interaction.collectIsFocusedAsState()
@@ -167,6 +169,22 @@ fun PosterCard(
                 )
             } else {
                 Icon(Icons.Outlined.Movie, contentDescription = null, tint = Color.White)
+            }
+            if (!badge.isNullOrBlank()) {
+                Text(
+                    badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1A1407),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFFD8B46A))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
             }
         }
         Spacer(Modifier.height(6.dp))

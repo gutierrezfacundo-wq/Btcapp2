@@ -9,6 +9,8 @@ import com.iptv.player.data.model.SeriesInfo
 import com.iptv.player.data.model.SourceConfig
 import com.iptv.player.data.parser.M3uParser
 import com.iptv.player.data.remote.XtreamApi
+import com.iptv.player.data.remote.text
+import com.iptv.player.data.remote.tmdbOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -108,6 +110,8 @@ class IptvRepository(
                     rating = dto.rating,
                     year = dto.releaseDate,
                     plot = dto.plot,
+                    addedAt = dto.added.text()?.toLongOrNull(),
+                    tmdb = tmdbOf(dto.tmdb, dto.tmdbId),
                 )
             }
         }.onFailure { e -> moviesError = e.message ?: e::class.simpleName }
@@ -125,6 +129,9 @@ class IptvRepository(
                     posterUrl = dto.cover,
                     category = seriesCatById[dto.categoryId]?.name,
                     plot = dto.plot,
+                    year = dto.releaseDate?.take(4),
+                    addedAt = dto.lastModified.text()?.toLongOrNull(),
+                    tmdb = tmdbOf(dto.tmdb, dto.tmdbId),
                 )
             }
         }.onFailure { e -> seriesError = e.message ?: e::class.simpleName }

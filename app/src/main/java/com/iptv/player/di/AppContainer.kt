@@ -78,4 +78,6 @@ class AppContainer(context: Context) {
     )
     val playbackController = PlaybackController()
     val playbackManager = PlaybackManager(appContext, httpClient)
+    /** Audio elegido a mano en cada película / serie. */
+    val titleAudioStore = com.iptv.player.playback.TitleAudioStore(appContext)
 }
