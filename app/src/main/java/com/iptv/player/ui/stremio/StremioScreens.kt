@@ -97,8 +97,8 @@ private const val MAX_ROWS = 16
 
 private data class Row(val key: String, val title: String, val items: List<MetaPreview>?)
 
-/** Búsqueda que se conserva al volver de una ficha. */
-private var lastQuery = ""
+/** Búsqueda que se conserva al volver de una ficha (por pantalla: todo / películas / series). */
+private val lastQuery = HashMap<String, String>()
 
 // ===================== Explorar =====================
 
@@ -110,23 +110,52 @@ fun ExploreScreen(
     onOpenAddons: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val kids by container.preferencesStore.kidsMode.collectAsState(initial = false)
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Explorar") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Volver") } },
+                actions = { if (!kids) IconButton(onClick = onOpenAddons) { Icon(Icons.Outlined.Extension, "Complementos") } },
+            )
+        },
+    ) { pad ->
+        Box(Modifier.fillMaxSize().padding(pad)) { ExploreContent(container, null, onOpenMeta, onOpenAddons) }
+    }
+}
+
+/**
+ * Filas de los catálogos de los complementos + buscador. `only` ("movie" /
+ * "series") la limita a un tipo: así se usa también como sección Películas o
+ * Series cuando salen de Explorar (opción en Complementos).
+ */
+@Composable
+fun ExploreContent(
+    container: AppContainer,
+    only: String?,
+    onOpenMeta: (type: String, id: String, name: String) -> Unit,
+    onOpenAddons: () -> Unit,
+) {
     val addons by container.stremioStore.addons.collectAsState()
     val kids by container.preferencesStore.kidsMode.collectAsState(initial = false)
     val kidsTitles by container.stremioStore.kidsTitles.collectAsState()
-    var query by rememberSaveable { mutableStateOf(lastQuery) }
-    var debounced by remember { mutableStateOf(lastQuery.trim()) }
+    val qKey = only ?: "all"
+    var query by rememberSaveable(qKey) { mutableStateOf(lastQuery[qKey].orEmpty()) }
+    var debounced by remember(qKey) { mutableStateOf(lastQuery[qKey].orEmpty().trim()) }
     LaunchedEffect(query) {
-        lastQuery = query
+        lastQuery[qKey] = query
         delay(500)
         debounced = query.trim()
     }
     val searching = debounced.length >= 2
-    val defs: List<Triple<String, String, Pair<Addon, Catalog>>> = remember(addons, debounced, kids) {
+    val defs: List<Triple<String, String, Pair<Addon, Catalog>>> = remember(addons, debounced, kids, only) {
         if (kids) emptyList()
         else if (searching) addons.flatMap { a ->
-            Stremio.searchable(a).map { c -> Triple("s|${a.base}|${c.type}|${c.id}", "${TYPE_LABEL[c.type] ?: c.type} · ${a.name}", a to c) }
+            Stremio.searchable(a).filter { only == null || it.type == only }
+                .map { c -> Triple("s|${a.base}|${c.type}|${c.id}", "${TYPE_LABEL[c.type] ?: c.type} · ${a.name}", a to c) }
         } else addons.flatMap { a ->
-            Stremio.browsable(a).map { c -> Triple("${a.base}|${c.type}|${c.id}", "${c.name ?: c.id} · ${TYPE_LABEL[c.type] ?: c.type}", a to c) }
+            Stremio.browsable(a).filter { only == null || it.type == only }
+                .map { c -> Triple("${a.base}|${c.type}|${c.id}", "${c.name ?: c.id} · ${TYPE_LABEL[c.type] ?: c.type}", a to c) }
         }.take(MAX_ROWS)
     }
     val rows = remember(defs) { mutableStateListOf<Row>().apply { addAll(defs.map { Row(it.first, it.second, null) }) } }
@@ -144,60 +173,50 @@ fun ExploreScreen(
         }
     }
     // Modo Felix: solo lo marcado como apto, sin buscador ni complementos.
-    val shown = if (kids) listOf("movie", "series").map { t ->
+    val shown = if (kids) listOf("movie", "series").filter { only == null || it == only }.map { t ->
         Row("kids|$t", "Para Felix · ${TYPE_LABEL[t]}", kidsTitles.filter { it.type == t }.map { MetaPreview(it.id, it.type, it.name, it.poster, null, null) })
     }.filter { it.items!!.isNotEmpty() } else rows.filter { it.items == null || it.items.isNotEmpty() }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Explorar") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Volver") } },
-                actions = { if (!kids) IconButton(onClick = onOpenAddons) { Icon(Icons.Outlined.Extension, "Complementos") } },
-            )
-        },
-    ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad)) {
-            if (kids && shown.isEmpty()) {
-                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text("Todavía no hay películas ni series de Explorar marcadas para Felix.")
-                }
-                return@Column
+    Column(Modifier.fillMaxSize()) {
+        if (kids && shown.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text("Todavía no hay películas ni series de Explorar marcadas para Felix.")
             }
-            if (addons.isEmpty() && !kids) {
-                Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Todavía no agregaste complementos.", style = MaterialTheme.typography.titleMedium)
-                    Text("Sumá catálogos y fuentes desde Complementos.", Modifier.padding(top = 8.dp))
-                    Button(onClick = onOpenAddons, modifier = Modifier.padding(top = 16.dp)) { Text("Complementos") }
-                }
-                return@Column
+            return@Column
+        }
+        if (addons.isEmpty() && !kids) {
+            Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Todavía no agregaste complementos.", style = MaterialTheme.typography.titleMedium)
+                Text("Sumá catálogos y fuentes desde Complementos.", Modifier.padding(top = 8.dp))
+                Button(onClick = onOpenAddons, modifier = Modifier.padding(top = 16.dp)) { Text("Complementos") }
             }
-            if (!kids) OutlinedTextField(
-                value = query, onValueChange = { query = it }, singleLine = true,
-                leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                placeholder = { Text("Buscar películas y series…") },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-            if (shown.isEmpty()) {
-                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(if (searching) "Sin resultados para «$debounced»" else "Tus complementos no traen catálogos para mostrar.")
-                }
-            } else LazyColumn(Modifier.fillMaxSize()) {
-                items(shown, key = { it.key }) { r ->
-                    Text(r.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(start = 16.dp, top = 12.dp))
-                    val items = r.items
-                    if (items == null) {
-                        Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp)) }
-                    } else LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        items(items, key = { it.id }) { m ->
-                            PosterCard(
-                                title = m.name + (m.releaseInfo?.let { " ($it)" } ?: ""),
-                                posterUrl = m.poster,
-                                badge = m.imdbRating?.let { "★ $it" },
-                                onClick = { onOpenMeta(m.type, m.id, m.name) },
-                            )
-                        }
+            return@Column
+        }
+        if (!kids) OutlinedTextField(
+            value = query, onValueChange = { query = it }, singleLine = true,
+            leadingIcon = { Icon(Icons.Outlined.Search, null) },
+            placeholder = { Text(when (only) { "movie" -> "Buscar películas…"; "series" -> "Buscar series…"; else -> "Buscar películas y series…" }) },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+        if (shown.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(if (searching) "Sin resultados para «$debounced»" else "Tus complementos no traen catálogos para mostrar.")
+            }
+        } else LazyColumn(Modifier.fillMaxSize()) {
+            items(shown, key = { it.key }) { r ->
+                Text(r.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp))
+                val items = r.items
+                if (items == null) {
+                    Box(Modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp)) }
+                } else LazyRow(contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    items(items, key = { it.id }) { m ->
+                        PosterCard(
+                            title = m.name + (m.releaseInfo?.let { " ($it)" } ?: ""),
+                            posterUrl = m.poster,
+                            badge = m.imdbRating?.let { "★ $it" },
+                            onClick = { onOpenMeta(m.type, m.id, m.name) },
+                        )
                     }
                 }
             }
@@ -585,6 +604,19 @@ fun AddonsScreen(container: AppContainer, onBack: () -> Unit) {
                         Text(a.description ?: a.base, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     IconButton(onClick = { store.removeAddon(a.base) }) { Icon(Icons.Outlined.Delete, "Quitar") }
+                }
+            }
+            item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
+            item {
+                val vodSource by store.vodSource.collectAsState()
+                Text("Películas y Series", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "De dónde salen las pestañas Películas y Series: de tu lista IPTV, o de Explorar (los catálogos de tus complementos, reproducidos con TorBox o Real-Debrid). En vivo sigue con la lista IPTV.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    FilterChip(selected = vodSource == "iptv", onClick = { store.setVodSource("iptv") }, label = { Text("Lista IPTV") })
+                    FilterChip(selected = vodSource == "explore", onClick = { store.setVodSource("explore") }, label = { Text("Explorar (complementos)") })
                 }
             }
             item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }

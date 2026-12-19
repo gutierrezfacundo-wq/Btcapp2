@@ -149,6 +149,7 @@ fun HomeScreen(
     val movieIndex by vm.movieIndex.collectAsState()
     val seriesIndex by vm.seriesIndex.collectAsState()
     val preferLang by vm.preferLang.collectAsState()
+    val vodSource by container.stremioStore.vodSource.collectAsState()
     var seriesForVersions by remember { mutableStateOf<com.iptv.player.data.model.SeriesInfo?>(null) }
     var showPinSetup by remember { mutableStateOf(false) }
     var showPinVerify by remember { mutableStateOf(false) }
@@ -343,7 +344,13 @@ fun HomeScreen(
                             channelPrefs.values.count { it.hidden },
                         compactRecents = isLandscape,
                     )
-                    HomeTab.Movies -> MoviesTab(
+                    // Películas y Series desde Explorar (opción en Complementos).
+                    HomeTab.Movies, HomeTab.Series -> if (vodSource == "explore") com.iptv.player.ui.stremio.ExploreContent(
+                        container = container,
+                        only = if (tab == HomeTab.Movies) "movie" else "series",
+                        onOpenMeta = onOpenMeta,
+                        onOpenAddons = onOpenExplore,
+                    ) else if (tab == HomeTab.Movies) MoviesTab(
                         index = movieIndex,
                         total = displayMovies.size,
                         categories = displayMovieCategories,
@@ -356,7 +363,7 @@ fun HomeScreen(
                         loadError = state.catalog.moviesError,
                         onRetry = vm::refresh,
                     )
-                    HomeTab.Series -> SeriesTab(
+                    else SeriesTab(
                         index = seriesIndex,
                         total = displaySeries.size,
                         categories = displaySeriesCategories,

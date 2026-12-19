@@ -26,6 +26,16 @@ class StremioStore(context: Context) {
 
     fun mainCreds(): DebridCreds? = _main.value?.let { _debrid.value[it] }
 
+    private val _vodSource = MutableStateFlow(if (prefs.getString("vod_source", "iptv") == "explore") "explore" else "iptv")
+    /** De dónde salen las pestañas Películas y Series: "iptv" (la lista) o "explore" (complementos). */
+    val vodSource = _vodSource.asStateFlow()
+
+    fun setVodSource(v: String) {
+        val x = if (v == "explore") "explore" else "iptv"
+        prefs.edit().putString("vod_source", x).apply()
+        _vodSource.value = x
+    }
+
     /** Título de Explorar guardado (para Felix). */
     data class Title(val type: String, val id: String, val name: String, val poster: String?)
 
