@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -117,6 +118,7 @@ fun HomeScreen(
     onPlay: (url: String, title: String) -> Unit,
     onOpenSeries: (id: String, title: String) -> Unit,
     onOpenPlaylists: () -> Unit,
+    onOpenExplore: () -> Unit = {},
 ) {
     val vm: HomeViewModel = viewModel(factory = HomeViewModel.Factory(container))
     val state by vm.state.collectAsState()
@@ -229,6 +231,9 @@ fun HomeScreen(
                             if (parentalPin.isEmpty()) showPinSetup = true else vm.setKidsMode(true)
                         }) {
                             Icon(Icons.Outlined.ChildCare, contentDescription = "Modo Felix")
+                        }
+                        IconButton(onClick = onOpenExplore) {
+                            Icon(Icons.Outlined.Explore, contentDescription = "Explorar (complementos)")
                         }
                         IconButton(onClick = { showLanguageSettings = true }) {
                             Icon(Icons.Outlined.Translate, contentDescription = "Idioma preferido")

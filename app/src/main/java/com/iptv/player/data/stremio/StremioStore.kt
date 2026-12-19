@@ -1,0 +1,98 @@
+package com.iptv.player.data.stremio
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Complementos instalados y cuentas de TorBox / Real-Debrid, guardados en el
+ * teléfono (SharedPreferences, privado de la app).
+ */
+class StremioStore(context: Context) {
+    private val prefs = context.getSharedPreferences("stremio", Context.MODE_PRIVATE)
+
+    private val _addons = MutableStateFlow(loadAddons())
+    /** Complementos, en el orden en que se consultan. */
+    val addons = _addons.asStateFlow()
+
+    private val _debrid = MutableStateFlow(loadDebrid())
+    val debrid = _debrid.asStateFlow()
+
+    private val _main = MutableStateFlow(prefs.getString("debrid_main", null)?.let { runCatching { DebridKind.valueOf(it) }.getOrNull() })
+    /** Cuenta que se usa para reproducir. */
+    val main = _main.asStateFlow()
+
+    fun mainCreds(): DebridCreds? = _main.value?.let { _debrid.value[it] }
+
+    private fun loadAddons(): List<Addon> {
+        val raw = prefs.getString("addons", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.getJSONObject(i)
+                runCatching { Stremio.parseManifest(o.getString("base"), o.getString("manifest")) }.getOrNull()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveAddons(list: List<Addon>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(JSONObject().put("base", it.base).put("manifest", it.raw)) }
+        prefs.edit().putString("addons", arr.toString()).apply()
+        _addons.value = list
+    }
+
+    /** Agrega (o reemplaza en su lugar, si ya estaba por dirección o id). */
+    fun addAddon(a: Addon) {
+        val cur = _addons.value
+        val i = cur.indexOfFirst { it.base == a.base || it.id == a.id }
+        saveAddons(if (i >= 0) cur.mapIndexed { j, x -> if (j == i) a else x } else cur + a)
+    }
+
+    fun removeAddon(base: String) = saveAddons(_addons.value.filter { it.base != base })
+
+    private fun loadDebrid(): Map<DebridKind, DebridCreds> {
+        val raw = prefs.getString("debrid", null) ?: return emptyMap()
+        return runCatching {
+            val o = JSONObject(raw)
+            DebridKind.entries.mapNotNull { k ->
+                val c = o.optJSONObject(k.name) ?: return@mapNotNull null
+                k to DebridCreds(
+                    k, c.getString("token"),
+                    c.optString("refreshToken").ifEmpty { null },
+                    c.optString("clientId").ifEmpty { null },
+                    c.optString("clientSecret").ifEmpty { null },
+                )
+            }.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun saveDebrid(map: Map<DebridKind, DebridCreds>, main: DebridKind?) {
+        val o = JSONObject()
+        map.forEach { (k, c) ->
+            o.put(k.name, JSONObject().put("token", c.token).put("refreshToken", c.refreshToken ?: "")
+                .put("clientId", c.clientId ?: "").put("clientSecret", c.clientSecret ?: ""))
+        }
+        prefs.edit().putString("debrid", o.toString()).putString("debrid_main", main?.name).apply()
+        _debrid.value = map
+        _main.value = main
+    }
+
+    fun setDebrid(c: DebridCreds) {
+        val map = _debrid.value + (c.kind to c)
+        val main = _main.value?.takeIf { it in map } ?: c.kind
+        saveDebrid(map, main)
+    }
+
+    fun removeDebrid(k: DebridKind) {
+        val map = _debrid.value - k
+        val main = if (_main.value == k) map.keys.firstOrNull() else _main.value
+        saveDebrid(map, main)
+    }
+
+    fun setMain(k: DebridKind) {
+        if (k in _debrid.value) saveDebrid(_debrid.value, k)
+    }
+}

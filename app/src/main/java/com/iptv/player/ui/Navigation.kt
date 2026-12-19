@@ -22,6 +22,14 @@ object Routes {
     const val Playlists = "playlists"
     const val Player = "player/{url}/{title}"
     const val SeriesDetail = "series/{seriesId}/{title}"
+    const val Explore = "explore"
+    const val Addons = "addons"
+    const val Meta = "meta/{type}/{id}/{name}"
+
+    fun meta(type: String, id: String, name: String): String {
+        fun e(s: String) = URLEncoder.encode(s, StandardCharsets.UTF_8.name())
+        return "meta/${e(type)}/${e(id)}/${e(name)}"
+    }
 
     fun setup(editId: Long? = null): String =
         if (editId == null) "setup?editId=" else "setup?editId=$editId"
@@ -78,6 +86,37 @@ fun AppNavGraph(
                 onPlay = { url, title -> navController.navigate(Routes.player(url, title)) },
                 onOpenSeries = { id, title -> navController.navigate(Routes.seriesDetail(id, title)) },
                 onOpenPlaylists = { navController.navigate(Routes.Playlists) },
+                onOpenExplore = { navController.navigate(Routes.Explore) },
+            )
+        }
+        composable(Routes.Explore) {
+            com.iptv.player.ui.stremio.ExploreScreen(
+                container = container,
+                onOpenMeta = { type, id, name -> navController.navigate(Routes.meta(type, id, name)) },
+                onOpenAddons = { navController.navigate(Routes.Addons) },
+                onBack = { navController.popBackStack() },
+            )
+        }
+        composable(Routes.Addons) {
+            com.iptv.player.ui.stremio.AddonsScreen(container = container, onBack = { navController.popBackStack() })
+        }
+        composable(
+            route = Routes.Meta,
+            arguments = listOf(
+                navArgument("type") { type = NavType.StringType },
+                navArgument("id") { type = NavType.StringType },
+                navArgument("name") { type = NavType.StringType },
+            ),
+        ) { entry ->
+            fun arg(k: String) = URLDecoder.decode(entry.arguments?.getString(k).orEmpty(), StandardCharsets.UTF_8.name())
+            com.iptv.player.ui.stremio.MetaScreen(
+                container = container,
+                type = arg("type"),
+                id = arg("id"),
+                name = arg("name"),
+                onPlay = { url, title -> navController.navigate(Routes.player(url, title)) },
+                onOpenAddons = { navController.navigate(Routes.Addons) },
+                onBack = { navController.popBackStack() },
             )
         }
         composable(Routes.Playlists) {

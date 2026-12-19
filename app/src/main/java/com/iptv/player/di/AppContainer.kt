@@ -78,6 +78,10 @@ class AppContainer(context: Context) {
     )
     val playbackController = PlaybackController()
     val playbackManager = PlaybackManager(appContext, httpClient)
+    /** Complementos de Stremio y cuentas de TorBox / Real-Debrid. */
+    val stremioStore = com.iptv.player.data.stremio.StremioStore(appContext)
+    val stremio = com.iptv.player.data.stremio.Stremio.Client(httpClient)
+    val debrid = com.iptv.player.data.stremio.Debrid(httpClient, onCreds = { stremioStore.setDebrid(it) })
     /** Audio elegido a mano en cada película / serie. */
     val titleAudioStore = com.iptv.player.playback.TitleAudioStore(appContext)
 }
