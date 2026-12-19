@@ -4,6 +4,18 @@ import com.iptv.player.data.model.Movie
 import com.iptv.player.data.model.SeriesInfo
 import com.iptv.player.data.model.Variants
 
+/**
+ * ¿Se puede usar Variants en este equipo? Si su inicialización fallara, cada
+ * uso tiraría otra vez: acá se prueba una sola vez y, si no anda, la grilla
+ * funciona igual sin agrupar versiones ni filtro de idioma.
+ */
+private val variantsOk: Boolean by lazy {
+    try { Variants.fold("Á"); true } catch (t: Throwable) {
+        android.util.Log.e("VodIndex", "Variants no disponible", t); false
+    }
+}
+private fun fold(s: String) = if (variantsOk) Variants.fold(s) else s.lowercase()
+
 /** Orden de la grilla de películas/series. */
 enum class VodSort(val label: String) {
     DEFAULT("Por defecto"),
@@ -34,7 +46,7 @@ class VodIndex<T>(
     private val addedAt: LongArray,
     private val years: IntArray,
 ) {
-    private val langKeys: Array<String> = Array(items.size) { Variants.langKeyOf(v[it]) }
+    private val langKeys: Array<String> = Array(items.size) { if (variantsOk) Variants.langKeyOf(v[it]) else "" }
     private val sortCache = HashMap<VodSort, IntArray>()
 
     /** Idiomas que hay en la lista, con cuántos títulos (latino primero). */
@@ -47,10 +59,10 @@ class VodIndex<T>(
             .sortedWith(compareBy<Map.Entry<String, Int>> {
                 first.indexOf(it.key).let { i -> if (i < 0) 99 else i }
             }.thenByDescending { it.value })
-            .map { LangOption(it.key, Variants.langFilterName(it.key), it.value) }
+            .map { LangOption(it.key, if (variantsOk) Variants.langFilterName(it.key) else it.key, it.value) }
         // "Sin idioma indicado" al final, solo si hay otros con qué compararlo.
         val none = count[""]
-        if (none != null && count.size > 1) main + LangOption("", Variants.langFilterName(""), none) else main
+        if (none != null && count.size > 1) main + LangOption("", "Sin idioma indicado", none) else main
     }
 
     /** Orden de toda la lista para ese modo (calculado una vez y guardado). */
@@ -64,7 +76,7 @@ class VodIndex<T>(
             // Por el título limpio ("ES - Spider-Man" va en la S) y sin signos al principio.
             VodSort.AZ -> {
                 val keys = Array(items.size) { i ->
-                    Variants.fold(v[i].shownTitle).trimStart { !it.isLetterOrDigit() }
+                    fold(v[i].shownTitle).trimStart { !it.isLetterOrDigit() }
                 }
                 idx.sortedWith { a, b -> keys[a].compareTo(keys[b]) }
             }
@@ -77,7 +89,7 @@ class VodIndex<T>(
      * versiones ANTES de agrupar: así cada tarjeta muestra la de ese idioma.
      */
     fun filter(sort: VodSort, category: String?, lang: String?, query: String): IntArray {
-        val q = Variants.searchKey(query.trim())
+        val q = fold(query.trim())
         val out = ArrayList<Int>()
         for (i in order(sort)) {
             if (category != null && categories[i] != category) continue
@@ -104,18 +116,20 @@ class VodIndex<T>(
                 cards.add(VodCard(i, 1))
             } else {
                 val cur = cards[at]
-                val better = Variants.langRank(v[i], prefer) > Variants.langRank(v[cur.index], prefer)
+                val better = rank(i, prefer) > rank(cur.index, prefer)
                 cards[at] = VodCard(if (better) i else cur.index, cur.versions + 1)
             }
         }
         return cards
     }
 
+    private fun rank(i: Int, prefer: String) = if (variantsOk) Variants.langRank(v[i], prefer) else 0
+
     /** Todas las versiones del título de `index` (incluida esa), mejor idioma primero. */
     fun versionsOf(index: Int, prefer: String): List<Int> {
         val g = group[index]
         return items.indices.filter { group[it] == g }
-            .sortedByDescending { Variants.langRank(v[it], prefer) }
+            .sortedByDescending { rank(it, prefer) }
     }
 
     /** Texto corto de la versión ("Latino · 4K", "Inglés"), o null si el nombre no dice nada. */
@@ -143,6 +157,7 @@ class VodIndex<T>(
             added: (T) -> Long?,
             tmdb: (T) -> String?,
         ): VodIndex<T> {
+            if (!variantsOk) return plain(items, name, category)
             val names = items.map(name)
             val cats = items.map(category)
             val vs = items.indices.map { Variants.describe(names[it], cats[it]) }
@@ -165,10 +180,34 @@ class VodIndex<T>(
             )
         }
 
-        fun movies(list: List<Movie>): VodIndex<Movie> =
-            build(list, { it.name }, { it.id }, { it.category }, { it.year }, { it.addedAt }, { it.tmdb })
+        /**
+         * Resguardo: si agrupar versiones falla por lo que sea (un título raro, un
+         * equipo con otra versión de Android), la lista se muestra igual, una
+         * tarjeta por título, en vez de cerrar la app.
+         */
+        private fun <T> plain(items: List<T>, name: (T) -> String, category: (T) -> String?): VodIndex<T> =
+            VodIndex(
+                items = items,
+                v = items.map { Variants.V("", name(it), "", null, null, null) },
+                group = IntArray(items.size) { it },
+                searchKeys = Array(items.size) { name(items[it]).lowercase() },
+                categories = Array(items.size) { category(items[it]) },
+                addedAt = LongArray(items.size),
+                years = IntArray(items.size),
+            )
 
-        fun series(list: List<SeriesInfo>): VodIndex<SeriesInfo> =
+        private fun <T> safe(items: List<T>, name: (T) -> String, category: (T) -> String?, full: () -> VodIndex<T>): VodIndex<T> =
+            try { full() } catch (e: Throwable) {
+                android.util.Log.e("VodIndex", "No se pudieron agrupar las versiones", e)
+                plain(items, name, category)
+            }
+
+        fun movies(list: List<Movie>): VodIndex<Movie> = safe(list, { it.name }, { it.category }) {
             build(list, { it.name }, { it.id }, { it.category }, { it.year }, { it.addedAt }, { it.tmdb })
+        }
+
+        fun series(list: List<SeriesInfo>): VodIndex<SeriesInfo> = safe(list, { it.name }, { it.category }) {
+            build(list, { it.name }, { it.id }, { it.category }, { it.year }, { it.addedAt }, { it.tmdb })
+        }
     }
 }

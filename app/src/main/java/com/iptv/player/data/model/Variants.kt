@@ -126,8 +126,11 @@ object Variants {
 
     // ===================== Regex (constantes: compilarlas por título era carísimo) =====================
 
-    // JS: \s incluye los espacios Unicode; en Java hace falta (?U).
-    private const val S = "(?U)"
+    // JS: \s incluye los espacios Unicode. En Android (regex de ICU) ya es así
+    // y la opción (?U) NO existe: compilarla rompía la carga de esta clase y la
+    // app se cerraba al armar Películas. En la JVM de escritorio (pruebas) sí
+    // hace falta para dar lo mismo que la TV.
+    private val S = if ((System.getProperty("java.vendor") ?: "").contains("Android", ignoreCase = true)) "" else "(?U)"
     private val NON_ASCII = Regex("[^\\x00-\\x7f]")
     private val MARKS = Regex("[\\u0300-\\u036f\\u0591-\\u05c7\\u064b-\\u065f\\u0670]")
     private val SPECIAL_LETTERS = Regex("[ıłßøæđœ]")
