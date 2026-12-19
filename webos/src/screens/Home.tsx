@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import type Hls from "hls.js";
 import { useAppStore, applyCatPrefs } from "../store/useAppStore";
-import { collapseVariants, type Collapsed } from "../data/variants";
+import { collapseVariants, langFilterName, langKeyOf, type Collapsed } from "../data/variants";
 import { findNextProgram, findNowPlaying } from "../data/xmltv";
 import { loadShortEpg, type ShortEpgProgram } from "../data/xtream";
 import { FocusableButton } from "../components/FocusableButton";
@@ -156,7 +156,7 @@ export function Home() {
     else if (id === "settings") navigate("/setup");
     else if (id === "reload") reload();
     else if (id === "search") navigate("/search");
-    else { setTab(id as Tab); setCategory(null); setQuery(""); setGenre(null); }
+    else { setTab(id as Tab); setCategory(null); setQuery(""); setGenre(null); setLang(null); }
   };
 
   // ===== Datos =====
@@ -212,10 +212,12 @@ export function Home() {
   const [sortMode, setSortMode] = useState<SortMode>(() => gridMemory[tab]?.sortMode ?? "default");
   // Filtro por género de metadata (Comedia, Familia…), si el proveedor lo manda.
   const [genre, setGenre] = useState<string | null>(() => gridMemory[tab]?.genre ?? null);
+  // Filtro por idioma de la versión (latino, España, inglés…): ver langKeyOf.
+  const [lang, setLang] = useState<string | null>(() => gridMemory[tab]?.lang ?? null);
   useEffect(() => {
-    gridMemory[tab] = { ...gridMemory[tab], query, sortMode, genre };
-  }, [tab, query, sortMode, genre]);
-  const remember = (id: string) => { gridMemory[tab] = { ...gridMemory[tab], query, sortMode, genre, pickedId: id }; };
+    gridMemory[tab] = { ...gridMemory[tab], query, sortMode, genre, lang };
+  }, [tab, query, sortMode, genre, lang]);
+  const remember = (id: string) => { gridMemory[tab] = { ...gridMemory[tab], query, sortMode, genre, lang, pickedId: id }; };
   // Lista de la pestaña actual: los géneros no se recalculan en Películas
   // cuando llegan las series (ni al revés).
   const vodSource: ReadonlyArray<{ genre?: string }> =
@@ -251,6 +253,24 @@ export function Home() {
       : hiddenCats.size ? all.filter((c) => !hiddenCats.has(c.groupTitle ?? "")) : all;
     return q ? byCat.filter((c) => searchKey(c.name).includes(q)) : byCat;
   }, [tab, catalog.liveChannels, category, q, hiddenCats, kidsMode, kidsCats, kidsItems]);
+  // Idiomas que hay en la sección (para el menú), con cuántos títulos.
+  const langs = useMemo(() => {
+    const src = vodSource as ReadonlyArray<{ vLang?: string; vEs?: "lat" | "cast"; vLabel?: string }>;
+    const count = new Map<string, number>();
+    for (const it of src) { const k = langKeyOf(it); count.set(k, (count.get(k) ?? 0) + 1); }
+    const FIRST = ["lat", "cast", "es"];
+    return [...count]
+      .filter(([k, n]) => n >= 3 && k !== "")
+      .sort((a, b) => {
+        const fa = FIRST.indexOf(a[0]), fb = FIRST.indexOf(b[0]);
+        if (fa >= 0 || fb >= 0) return (fa < 0 ? 99 : fa) - (fb < 0 ? 99 : fb);
+        return b[1] - a[1];
+      })
+      .map(([k, n]) => ({ id: k, label: langFilterName(k), n }))
+      // "Sin idioma indicado" al final, solo si hay otros con qué compararlo.
+      .concat(count.get("") && count.size > 1 ? [{ id: "", label: langFilterName(""), n: count.get("")! }] : []);
+  }, [vodSource]);
+
   // Lo que se puede mostrar (modo Felix) va en su propio memo: así su orden
   // queda guardado (sortedView) y no se recalcula con cada filtro.
   const moviesAll = useMemo(() => !kidsMode ? catalog.movies
@@ -267,17 +287,19 @@ export function Home() {
   // Orden primero (guardado por lista) y después los filtros: filtrar una
   // lista ordenada conserva el orden, así que cambiar de categoría, género o
   // búsqueda no vuelve a ordenar todo.
-  const filterVod = useCallback(<T extends { name: string; sk?: string; gk?: string; category?: string; genre?: string; vTitle?: string; year?: string; addedAt?: number }>(all: readonly T[]): T[] => {
+  const filterVod = useCallback(<T extends { name: string; sk?: string; gk?: string; category?: string; genre?: string; vLang?: string; vEs?: "lat" | "cast"; vLabel?: string; vTitle?: string; year?: string; addedAt?: number }>(all: readonly T[]): T[] => {
     let out = sortedView(all, sortMode) as T[];
     if (category) out = out.filter((m) => m.category === category);
     else if (hiddenCats.size) out = out.filter((m) => !hiddenCats.has(m.category ?? ""));
+    // Antes de agrupar versiones: así la tarjeta muestra la versión de ese idioma.
+    if (lang !== null) out = out.filter((m) => langKeyOf(m) === lang);
     if (genre) {
       const g = genre.toLowerCase();
       out = out.filter((m) => (m.gk ?? m.genre?.toLowerCase() ?? "").includes(g));
     }
     if (q) out = out.filter((m) => (m.sk ?? searchKey(m.name)).includes(q));
     return out;
-  }, [sortMode, category, hiddenCats, genre, q]);
+  }, [sortMode, category, hiddenCats, genre, q, lang]);
   const moviesFiltered = useMemo(() => (tab !== "movies" ? [] : filterVod(moviesAll)), [tab, moviesAll, filterVod]);
   const seriesFiltered = useMemo(() => (tab !== "series" ? [] : filterVod(seriesAll)), [tab, seriesAll, filterVod]);
 
@@ -348,7 +370,7 @@ export function Home() {
   const history = useAppStore((s) => s.history);
   const vodRails = useMemo((): Rail[] | null => {
     if (tab !== "movies" && tab !== "series") return null;
-    if (category !== null || q !== "" || genre !== null || sortMode !== "default") return null;
+    if (category !== null || q !== "" || genre !== null || lang !== null || sortMode !== "default") return null;
     // Ya vienen sin ocultas y filtradas por Felix. `list`: una por título
     // (Novedades, "Porque viste"); `all`: todas las versiones (filas por
     // categoría, así cada categoría muestra la versión que tiene).
@@ -412,7 +434,7 @@ export function Home() {
       if (items.length >= 3) rails.push({ title: name, items: items.map(toGrid), more: overflow.has(name) ? { kind: "cat", cat: name } : undefined });
     }
     return rails.length ? rails : null;
-  }, [tab, category, q, genre, sortMode, moviesFiltered, seriesFiltered, moviesShown, seriesShown, groupOn, categories, history]);
+  }, [tab, category, q, genre, lang, sortMode, moviesFiltered, seriesFiltered, moviesShown, seriesShown, groupOn, categories, history]);
   const onRowEnter = useCallback((id: string) => {
     if (selRef.current === id) setFullscreen(true);
     else setSelectedChannelId(id);
@@ -595,6 +617,9 @@ export function Home() {
                 genres={genres}
                 genre={genre}
                 onGenre={setGenre}
+                langs={langs}
+                lang={lang}
+                onLang={setLang}
                 rails={vodRails}
                 onPickId={onPickId}
                 onMore={(m) => { if (m.kind === "cat") setCategory(m.cat); else setSortMode("recent"); }}
@@ -864,7 +889,7 @@ interface Rail { title: string; items: GridData[]; more?: RailMore }
  * última tarjeta que abrió). Home se desmonta al entrar a una ficha: sin
  * esto, al volver se perdía la búsqueda y aparecía la lista entera.
  */
-const gridMemory: Partial<Record<string, { query: string; sortMode: SortMode; genre: string | null; pickedId?: string }>> = {};
+const gridMemory: Partial<Record<string, { query: string; sortMode: SortMode; genre: string | null; lang?: string | null; pickedId?: string }>> = {};
 interface GridData {
   id: string;
   name: string;
@@ -908,7 +933,7 @@ const SORT_OPTIONS = [
 const SORT_LABEL: Record<string, string> = { default: "Por defecto", recent: "Recientes", year: "Año", az: "A-Z" };
 
 function GridScreen({
-  title, count, categories, category, onCategory, query, onQuery, items, onPick, sortMode, onSortChange, genres, genre, onGenre, rails, onPickId, onMore, pickedId,
+  title, count, categories, category, onCategory, query, onQuery, items, onPick, sortMode, onSortChange, genres, genre, onGenre, langs, lang, onLang, rails, onPickId, onMore, pickedId,
 }: {
   title: string;
   count: number;
@@ -924,6 +949,9 @@ function GridScreen({
   genres: string[];
   genre: string | null;
   onGenre: (g: string | null) => void;
+  langs: { id: string; label: string; n: number }[];
+  lang: string | null;
+  onLang: (l: string | null) => void;
   /** Vista por filas estilo Netflix (null = grilla clásica). */
   rails: Rail[] | null;
   onPickId: (id: string) => void;
@@ -953,6 +981,7 @@ function GridScreen({
   const openSort = () => {
     setSortOpen(true);
     setGenreOpen(false);
+    setLangOpen(false);
     focusWhenReady(`SORT_${sortMode}`);
   };
   const pickSort = (m: string) => {
@@ -966,6 +995,7 @@ function GridScreen({
   const openGenre = () => {
     setGenreOpen(true);
     setSortOpen(false);
+    setLangOpen(false);
     focusWhenReady(genre ? `GEN_${genre}` : "GEN__all");
   };
   const pickGenre = (g: string | null) => {
@@ -973,6 +1003,21 @@ function GridScreen({
     setGenreOpen(false);
     focusWhenReady("GRD_GENRE");
   };
+  // Menú de idioma: mismo patrón.
+  const [langOpen, setLangOpen] = useState(false);
+  useBack(() => { setLangOpen(false); focusWhenReady("GRD_LANG"); }, langOpen);
+  const openLang = () => {
+    setLangOpen(true);
+    setSortOpen(false);
+    setGenreOpen(false);
+    focusWhenReady(lang !== null ? `LNG_${lang || "none"}` : "LNG__all");
+  };
+  const pickLang = (l: string | null) => {
+    onLang(l);
+    setLangOpen(false);
+    focusWhenReady("GRD_LANG");
+  };
+  const langLabel = lang === null ? "Idioma" : langs.find((l) => l.id === lang)?.label ?? "Idioma";
   // Filas de a 6 para virtualizar la grilla (solo se montan las visibles).
   const rows = useMemo(() => {
     const r: GridData[][] = [];
@@ -1003,6 +1048,29 @@ function GridScreen({
               {genres.map((g) => (
                 <FocusableButton key={g} focusKey={`GEN_${g}`} className={`sort-item ${genre === g ? "on" : ""}`} onEnterPress={() => pickGenre(g)}>
                   <span className="sort-check"><Icon name="check" /></span> {g}
+                </FocusableButton>
+              ))}
+            </FocusZone>
+          ) : null}
+        </div>
+        <div className="grd-sortwrap">
+          <FocusableButton focusKey="GRD_LANG" className={`grd-sort ${lang !== null ? "onfilter" : ""}`} onEnterPress={openLang}>
+            <Icon name="translate" /> {langLabel}
+          </FocusableButton>
+          {langOpen ? (
+            <FocusZone zone="grd:lang" className="sort-pop genres scroll">
+              {langs.length ? (
+                <FocusableButton focusKey="LNG__all" className={`sort-item ${lang === null ? "on" : ""}`} onEnterPress={() => pickLang(null)}>
+                  <span className="sort-check"><Icon name="check" /></span> Todos
+                </FocusableButton>
+              ) : (
+                <FocusableButton focusKey="LNG__all" className="sort-item sort-note" onEnterPress={() => pickLang(null)}>
+                  Los nombres de tu proveedor no dicen el idioma, así que no se puede filtrar por idioma.
+                </FocusableButton>
+              )}
+              {langs.map((l) => (
+                <FocusableButton key={l.id || "none"} focusKey={`LNG_${l.id || "none"}`} className={`sort-item ${lang === l.id ? "on" : ""}`} onEnterPress={() => pickLang(l.id)}>
+                  <span className="sort-check"><Icon name="check" /></span> {l.label} <span className="sort-n">{l.n.toLocaleString()}</span>
                 </FocusableButton>
               ))}
             </FocusZone>

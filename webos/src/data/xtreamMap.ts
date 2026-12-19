@@ -32,6 +32,9 @@ export interface XtMovieDto {
   releaseDate?: string;
   added?: string;
   genre?: string;
+  /** Número de TMDB (muchos paneles lo mandan): mismo número = misma película. */
+  tmdb?: string | number;
+  tmdb_id?: string | number;
 }
 
 export interface XtSeriesDto {
@@ -43,6 +46,8 @@ export interface XtSeriesDto {
   releaseDate?: string;
   last_modified?: string;
   genre?: string;
+  tmdb?: string | number;
+  tmdb_id?: string | number;
 }
 
 /**
@@ -88,6 +93,12 @@ export function mapSeries(d: XtSeriesDto, catName: (id: string | undefined) => s
   });
 }
 
+/** Número de TMDB si viene y parece válido ("0", "", "null" no cuentan). */
+function tmdbOf(d: { tmdb?: string | number; tmdb_id?: string | number }): string | undefined {
+  const v = String(d?.tmdb ?? d?.tmdb_id ?? "").trim();
+  return /^[1-9]\d{0,9}$/.test(v) ? v : undefined;
+}
+
 export type CatalogJob =
   | { kind: "movies"; cats: CategoryRef[]; source: XtreamSource }
   | { kind: "series"; cats: CategoryRef[] };
@@ -104,6 +115,8 @@ export function mapCatalogList(job: CatalogJob, list: unknown): Array<Movie | Se
     ? (list as XtMovieDto[]).map((d) => mapMovie(d, src, name))
     : (list as XtSeriesDto[]).map((d) => mapSeries(d, name));
   // Versiones del mismo título: se numeran acá (en el worker) una sola vez.
-  assignVariantGroups(items);
+  // El número de TMDB une las que tienen el nombre traducido.
+  const tmdbIds = (list as Array<XtMovieDto | XtSeriesDto>).map((d) => tmdbOf(d));
+  assignVariantGroups(items, tmdbIds.some(Boolean) ? tmdbIds : undefined);
   return items;
 }

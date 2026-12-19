@@ -673,3 +673,6 @@ body.kids .a-ch.focused,body.kids .a-cat.focused{background:var(--soft)}
 /* En las filas la tarjeta es angosta: la marca de versiones va abajo. */
 .vr-poster .poster-ver{top:auto;bottom:8px;left:8px;max-width:calc(100% - 16px);font-size:11px;padding:4px 7px}
 .vr-name{font-size:16px;font-weight:600;margin-top:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Cantidad de títulos en el menú de idioma. */
+.sort-n{margin-left:auto;padding-left:16px;opacity:.55;font-size:.85em}

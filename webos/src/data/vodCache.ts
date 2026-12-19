@@ -11,7 +11,7 @@
 const DB_NAME = "potri-vod";
 const DB_VERSION = 1;
 /** Sube cuando cambia la forma de los objetos guardados: invalida lo viejo. */
-const FORMAT = 4;
+const FORMAT = 5;
 /** Títulos por pedido: cada escritura serializa su tanda de una vez, así que
  *  tandas chicas = pausas chicas. */
 const CHUNK = 500;

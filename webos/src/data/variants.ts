@@ -508,12 +508,61 @@ function pickRep<T extends Variantable>(members: T[], preferLang?: string): T {
 // cada título se le pone el número de su grupo. En pantalla alcanza con
 // recorrer la lista marcando números en un arreglo.
 
-/** Numera los grupos de un catálogo completo (incluye la separación de remakes por año). */
-export function assignVariantGroups<T extends Variantable>(items: T[]): void {
+/** Más versiones que esto con el mismo número de TMDB = dato roto del panel (no se une). */
+const MAX_PER_TMDB = 20;
+
+/**
+ * Numera los grupos de un catálogo completo (incluye la separación de remakes
+ * por año). `sameIds[i]`: número de TMDB del título i, si el proveedor lo
+ * manda. Con eso se unen las versiones cuyo NOMBRE no se parece porque está
+ * traducido ("Harry Potter y la piedra filosofal" / "Harry Potter and the
+ * Sorcerer's Stone"): el texto solo no puede saber que son la misma.
+ */
+export function assignVariantGroups<T extends Variantable>(items: T[], sameIds?: ReadonlyArray<string | undefined>): void {
   const groups = groupVariants(items);
   for (let g = 0; g < groups.length; g++) {
     for (const m of groups[g].members) m.vg = g;
   }
+  if (!sameIds) return;
+  const uses = new Map<string, number>();
+  for (const id of sameIds) if (id) uses.set(id, (uses.get(id) ?? 0) + 1);
+  // Unión de grupos (union-find sobre los números de grupo).
+  const parent = new Int32Array(groups.length);
+  for (let i = 0; i < parent.length; i++) parent[i] = i;
+  const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  const firstGroup = new Map<string, number>();
+  let merged = false;
+  for (let i = 0; i < items.length; i++) {
+    const id = sameIds[i];
+    const g = items[i].vg;
+    if (!id || g === undefined || (uses.get(id) ?? 0) < 2 || (uses.get(id) ?? 0) > MAX_PER_TMDB) continue;
+    const prev = firstGroup.get(id);
+    if (prev === undefined) { firstGroup.set(id, g); continue; }
+    const a = find(prev), b = find(g);
+    if (a !== b) { parent[Math.max(a, b)] = Math.min(a, b); merged = true; }
+  }
+  if (!merged) return;
+  for (const it of items) if (it.vg !== undefined) it.vg = find(it.vg);
+}
+
+// ===================== Filtro por idioma =====================
+
+const LANG_FILTER_NAMES: Record<string, string> = {
+  lat: "Español latino", cast: "Español de España", es: "Español (sin aclarar)", sub: "Subtituladas",
+  en: "Inglés", pt: "Portugués", fr: "Francés", it: "Italiano", de: "Alemán", ca: "Catalán",
+  ja: "Japonés", ko: "Coreano", zh: "Chino", ru: "Ruso", ar: "Árabe", tr: "Turco", pl: "Polaco",
+  "": "Sin idioma indicado",
+};
+
+/** Idioma de una versión para filtrar: latino / España / español sin aclarar / subtitulada / código ISO / "" (no dice). */
+export function langKeyOf(x: { vLang?: string; vEs?: "lat" | "cast"; vLabel?: string }): string {
+  if (x.vEs) return x.vEs;
+  if (x.vLabel && x.vLabel.includes("Subtitulada")) return "sub";
+  return x.vLang ?? "";
+}
+
+export function langFilterName(key: string): string {
+  return LANG_FILTER_NAMES[key] ?? key.toUpperCase();
 }
 
 export interface Collapsed<T> {
