@@ -156,6 +156,7 @@ export function Home() {
     else if (id === "settings") navigate("/setup");
     else if (id === "reload") reload();
     else if (id === "search") navigate("/search");
+    else if (id === "explore") navigate("/explore");
     else { setTab(id as Tab); setCategory(null); setQuery(""); setGenre(null); setLang(null); }
   };
 

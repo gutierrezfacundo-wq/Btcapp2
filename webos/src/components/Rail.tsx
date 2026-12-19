@@ -5,7 +5,7 @@ import { useAppStore } from "../store/useAppStore";
 
 export type RailId =
   | "hub" | "live" | "movies" | "series" | "favorites"
-  | "search" | "reload" | "settings";
+  | "search" | "explore" | "reload" | "settings";
 
 const TOP: { id: RailId; icon: string }[] = [
   { id: "hub", icon: "home" },
@@ -14,6 +14,7 @@ const TOP: { id: RailId; icon: string }[] = [
   { id: "series", icon: "video_library" },
   { id: "favorites", icon: "star" },
   { id: "search", icon: "search" },
+  { id: "explore", icon: "explore" },
 ];
 const BOTTOM: { id: RailId; icon: string }[] = [
   { id: "reload", icon: "refresh" },
@@ -22,7 +23,7 @@ const BOTTOM: { id: RailId; icon: string }[] = [
 
 // En modo Felix no se muestran Favoritos ni Configuración (la salida del
 // modo está protegida por PIN desde el Inicio).
-const KIDS_HIDDEN: RailId[] = ["favorites", "settings"];
+const KIDS_HIDDEN: RailId[] = ["favorites", "settings", "explore"];
 
 export function Rail({
   active,

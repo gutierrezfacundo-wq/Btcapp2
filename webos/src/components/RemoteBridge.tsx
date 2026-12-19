@@ -2,9 +2,13 @@ import { useEffect, useRef } from "react";
 import { useAppStore } from "../store/useAppStore";
 import { dispatchBack } from "../navigation/backStack";
 import { encodeB64Url } from "../data/b64url";
+import { setPendingRemoteConfig } from "../data/remoteConfig";
 
 interface RemoteCmd {
   action?: string;
+  /** "addon": dirección del complemento; "debrid": clave o token. */
+  value?: string;
+  service?: string;
   url?: string;
   title?: string;
   meta?: string;
@@ -48,6 +52,18 @@ export function RemoteBridge() {
         return;
       }
       if (cmd.action === "back") { dispatchBack(); return; }
+      // Configuración desde el celular: se confirma en la TV (pantalla Complementos).
+      if (cmd.action === "addon" && typeof cmd.value === "string" && /^(https?|stremio):\/\//i.test(cmd.value.trim())) {
+        setPendingRemoteConfig({ kind: "addon", url: cmd.value.trim().slice(0, 2000) });
+        if (!window.location.hash.startsWith("#/addons")) window.location.hash = "#/addons";
+        return;
+      }
+      if (cmd.action === "debrid" && (cmd.service === "torbox" || cmd.service === "realdebrid")
+        && typeof cmd.value === "string" && /^[A-Za-z0-9\-_.]{10,200}$/.test(cmd.value.trim())) {
+        setPendingRemoteConfig({ kind: "debrid", service: cmd.service, key: cmd.value.trim() });
+        if (!window.location.hash.startsWith("#/addons")) window.location.hash = "#/addons";
+        return;
+      }
       if (cmd.action === "zap" || cmd.action === "zapTo") {
         window.dispatchEvent(new CustomEvent("potri-remote", { detail: cmd }));
         return;

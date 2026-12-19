@@ -7,6 +7,18 @@ import { loadXmltvStream, warmUpParser } from "../data/parseClient";
 import { randomCode } from "../data/randomCode";
 import { readVodCache, touchVodCache, writeVodCache } from "../data/vodCache";
 import { fnvString } from "../data/fnv";
+import type { InstalledAddon } from "../data/stremio";
+import type { DebridCreds, DebridKind } from "../data/debrid";
+
+const ADDONS_KEY = "iptv.addons.v1";   // complementos de Stremio instalados
+const DEBRID_KEY = "iptv.debrid.v1";   // cuentas de TorBox / Real-Debrid
+
+function loadJson<T>(key: string, fallback: T): T {
+  try { const v = JSON.parse(localStorage.getItem(key) || "null"); return v ?? fallback; } catch { return fallback; }
+}
+function saveJson(key: string, v: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* ignore */ }
+}
 
 const SOURCE_KEY = "iptv.source.v1";          // legacy (fuente unica) — se migra
 const SOURCES_KEY = "iptv.sources.v1";        // nuevo: array de listas guardadas
@@ -444,6 +456,16 @@ interface AppState {
   setCompanionUrl: (url: string) => void;
   /** Código nuevo para el control remoto: el celular que tenía el viejo deja de funcionar. */
   regenerateRemoteCode: () => void;
+  /** Complementos de Stremio, en el orden en que se consultan. */
+  addons: InstalledAddon[];
+  addAddon: (a: InstalledAddon) => void;
+  removeAddon: (base: string) => void;
+  /** Cuentas de TorBox / Real-Debrid vinculadas; la principal se usa para reproducir. */
+  debrid: Partial<Record<DebridKind, DebridCreds>>;
+  debridMain: DebridKind | null;
+  setDebrid: (c: DebridCreds) => void;
+  removeDebrid: (k: DebridKind) => void;
+  setDebridMain: (k: DebridKind) => void;
   setNativeSubs: (on: boolean) => void;
   setSubtitleScale: (s: "s" | "m" | "l") => void;
   setEpgOffsetH: (h: number) => void;
@@ -515,6 +537,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch { /* ignore */ }
     return null;
   })(),
+  addons: loadJson<InstalledAddon[]>(ADDONS_KEY, []),
+  debrid: loadJson<Partial<Record<DebridKind, DebridCreds>>>(DEBRID_KEY, {}),
+  debridMain: loadJson<DebridKind | null>(`${DEBRID_KEY}.main`, null),
   remoteCode: (() => {
     try {
       let c = localStorage.getItem(REMOTECODE_KEY);
@@ -737,6 +762,41 @@ export const useAppStore = create<AppState>((set, get) => ({
     delete next[id];
     try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
     set({ progress: next });
+  },
+
+  addAddon: (a) => {
+    // Si ya estaba (misma dirección o mismo id), se reemplaza en su lugar.
+    const cur = get().addons;
+    const i = cur.findIndex((x) => x.base === a.base || x.manifest.id === a.manifest.id);
+    const next = i >= 0 ? cur.map((x, j) => (j === i ? a : x)) : [...cur, a];
+    saveJson(ADDONS_KEY, next);
+    set({ addons: next });
+  },
+  removeAddon: (base) => {
+    const next = get().addons.filter((x) => x.base !== base);
+    saveJson(ADDONS_KEY, next);
+    set({ addons: next });
+  },
+  setDebrid: (c) => {
+    const next = { ...get().debrid, [c.kind]: c };
+    saveJson(DEBRID_KEY, next);
+    const main = get().debridMain && next[get().debridMain!] ? get().debridMain : c.kind;
+    saveJson(`${DEBRID_KEY}.main`, main);
+    set({ debrid: next, debridMain: main });
+  },
+  removeDebrid: (k) => {
+    const next = { ...get().debrid };
+    delete next[k];
+    const left = (Object.keys(next) as DebridKind[])[0] ?? null;
+    const main = get().debridMain === k ? left : get().debridMain;
+    saveJson(DEBRID_KEY, next);
+    saveJson(`${DEBRID_KEY}.main`, main);
+    set({ debrid: next, debridMain: main });
+  },
+  setDebridMain: (k) => {
+    if (!get().debrid[k]) return;
+    saveJson(`${DEBRID_KEY}.main`, k);
+    set({ debridMain: k });
   },
 
   regenerateRemoteCode: () => {

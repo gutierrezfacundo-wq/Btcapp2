@@ -22,6 +22,9 @@ const screens = {
   Search: () => import("./screens/Search").then((m) => ({ default: m.Search })),
   Catchup: () => import("./screens/Catchup").then((m) => ({ default: m.Catchup })),
   Categories: () => import("./screens/Categories").then((m) => ({ default: m.Categories })),
+  Explore: () => import("./screens/Explore").then((m) => ({ default: m.Explore })),
+  MetaDetail: () => import("./screens/MetaDetail").then((m) => ({ default: m.MetaDetail })),
+  Addons: () => import("./screens/Addons").then((m) => ({ default: m.Addons })),
 };
 const Home = lazy(screens.Home);
 const SeriesDetail = lazy(screens.SeriesDetail);
@@ -32,13 +35,17 @@ const RemotePair = lazy(screens.RemotePair);
 const Search = lazy(screens.Search);
 const Catchup = lazy(screens.Catchup);
 const Categories = lazy(screens.Categories);
+const Explore = lazy(screens.Explore);
+const MetaDetail = lazy(screens.MetaDetail);
+const Addons = lazy(screens.Addons);
 
 /** Precarga las pantallas de a una, en momentos libres, después de arrancar. */
 function preloadScreens() {
   // Primero las chicas y más visitadas; Player (con hls.js, el más pesado de
   // evaluar) después de ellas.
   const queue = [screens.Home, screens.MovieDetail, screens.SeriesDetail, screens.Player,
-    screens.Search, screens.Categories, screens.Catchup, screens.Pair, screens.RemotePair];
+    screens.Search, screens.Categories, screens.Catchup, screens.Pair, screens.RemotePair,
+    screens.Explore, screens.MetaDetail, screens.Addons];
   const ric = (window as unknown as {
     requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
   }).requestIdleCallback;
@@ -58,6 +65,10 @@ import { installBackHandler } from "./navigation/backStack";
 
 /** Las fichas se remontan al cambiar de id (por ejemplo, al elegir otra
  *  versión del mismo título): así no arrastran el estado de la anterior. */
+function KeyedMetaDetail() {
+  const { type, id } = useParams();
+  return <MetaDetail key={`${type}/${id}`} />;
+}
 function KeyedMovieDetail() {
   const { id } = useParams();
   return <MovieDetail key={id} />;
@@ -139,6 +150,9 @@ export default function App() {
       <Route path="/movie/:id" element={<KeyedMovieDetail />} />
       <Route path="/player" element={<KeyedPlayer />} />
       <Route path="/search" element={<Search />} />
+      <Route path="/explore" element={<Explore />} />
+      <Route path="/meta/:type/:id" element={<KeyedMetaDetail />} />
+      <Route path="/addons" element={<Addons />} />
       <Route path="/catchup/:id" element={<Catchup />} />
       <Route path="/categories" element={<Categories />} />
       <Route path="/pair" element={<Pair />} />

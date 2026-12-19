@@ -676,3 +676,6 @@ body.kids .a-ch.focused,body.kids .a-cat.focused{background:var(--soft)}
 
 /* Cantidad de títulos en el menú de idioma. */
 .sort-n{margin-left:auto;padding-left:16px;opacity:.55;font-size:.85em}
+
+/* Textos explicativos de la pantalla Complementos. */
+.ad-desc{font-size:18px;line-height:1.45;color:var(--muted);max-width:1200px}

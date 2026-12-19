@@ -54,6 +54,7 @@
   <div class="tabs">
     <div class="tab on" id="t-ctl">Control</div>
     <div class="tab" id="t-src">Buscar</div>
+    <div class="tab" id="t-cfg">Ajustes</div>
   </div>
 
   <div id="p-ctl" class="card">
@@ -63,6 +64,25 @@
       <button class="pbtn" id="b-chdn">CH −</button>
       <button class="pbtn big" id="b-back" style="background:var(--surface2);color:var(--text)">⟵&nbsp; Volver</button>
     </div>
+  </div>
+
+  <div id="p-cfg" style="display:none">
+    <div class="card">
+      <div style="font-weight:700;margin-bottom:6px">Complemento de Stremio</div>
+      <input class="q" id="cfg-addon" placeholder="https://…/manifest.json" autocomplete="off" />
+      <button class="pbtn big" id="b-addon" style="margin-top:10px;width:100%">Enviar a la TV</button>
+    </div>
+    <div class="card">
+      <div style="font-weight:700;margin-bottom:6px">TorBox · clave de API</div>
+      <input class="q" id="cfg-tb" placeholder="Clave de torbox.app/settings" autocomplete="off" />
+      <button class="pbtn big" id="b-tb" style="margin-top:10px;width:100%">Enviar a la TV</button>
+    </div>
+    <div class="card">
+      <div style="font-weight:700;margin-bottom:6px">Real-Debrid · token</div>
+      <input class="q" id="cfg-rd" placeholder="Token de real-debrid.com/apitoken" autocomplete="off" />
+      <button class="pbtn big" id="b-rd" style="margin-top:10px;width:100%">Enviar a la TV</button>
+    </div>
+    <div style="opacity:.7;font-size:13px;padding:0 4px 12px">La TV te pide confirmar antes de aplicarlo.</div>
   </div>
 
   <div id="p-src" style="display:none">
@@ -113,9 +133,21 @@
   function showTab(t){
     document.getElementById("t-ctl").classList.toggle("on", t==="ctl");
     document.getElementById("t-src").classList.toggle("on", t==="src");
+    document.getElementById("t-cfg").classList.toggle("on", t==="cfg");
     document.getElementById("p-ctl").style.display = t==="ctl" ? "" : "none";
     document.getElementById("p-src").style.display = t==="src" ? "" : "none";
+    document.getElementById("p-cfg").style.display = t==="cfg" ? "" : "none";
   }
+  document.getElementById("t-cfg").onclick = function(){ showTab("cfg"); };
+  // Ajustes que se mandan a la TV (la TV pide confirmar antes de aplicarlos).
+  function sendCfg(inputId, cmd){
+    var el = document.getElementById(inputId); var v = (el.value || "").trim();
+    if (!v) { toast("Pegá el dato primero"); return; }
+    cmd.value = v; send(cmd); el.value = "";
+  }
+  document.getElementById("b-addon").onclick = function(){ sendCfg("cfg-addon", {action:"addon"}); };
+  document.getElementById("b-tb").onclick = function(){ sendCfg("cfg-tb", {action:"debrid", service:"torbox"}); };
+  document.getElementById("b-rd").onclick = function(){ sendCfg("cfg-rd", {action:"debrid", service:"realdebrid"}); };
   document.getElementById("t-ctl").onclick = function(){ showTab("ctl"); };
   document.getElementById("t-src").onclick = function(){ showTab("src"); };
 

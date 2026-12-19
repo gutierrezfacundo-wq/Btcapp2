@@ -22,6 +22,8 @@ export interface PlayerRouteState {
   from?: string;
   cid?: string;
   fav?: FavoriteItem;
+  /** Clave para recordar el audio, si no es la del favorito ni la del progreso. */
+  ak?: string;
 }
 
 /** MIME por extensión: le da a webOS la pista del formato para demuxear bien. */
@@ -133,7 +135,7 @@ export function Player() {
     ?? {};
   const from = rst.from;
   // Clave para recordar el audio: la película, o la serie entera (no el episodio).
-  const audioKey = rst.fav?.id ?? rst.cid ?? "";
+  const audioKey = rst.ak ?? rst.fav?.id ?? rst.cid ?? "";
   const setTitleAudio = useAppStore((s) => s.setTitleAudio);
   // navegación normal + fallback por hash para el HashRouter de webOS.
   const goBack = () => {
