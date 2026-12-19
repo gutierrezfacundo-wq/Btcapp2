@@ -250,6 +250,23 @@ export function Hub() {
   const openMeta = useCallback((m: MetaPreview) => {
     navigate(`/meta/${encodeURIComponent(m.type)}/${encodeURIComponent(m.id)}?name=${encodeURIComponent(m.name)}`);
   }, [navigate]);
+  // Banner de destacados desde los complementos: los primeros de cada fila,
+  // alternando películas y series, con la imagen ancha si el catálogo la trae.
+  const exploreBill = useMemo((): BillItem[] => {
+    if (!fromExplore) return [];
+    const lists = addonRows.map((r) => (r.items ?? []).slice(0, 4));
+    const out: BillItem[] = [];
+    for (let i = 0; i < 4; i++) for (const l of lists) {
+      const m = l[i];
+      if (!m || (m.type !== "movie" && m.type !== "series") || out.some((x) => x.id === m.id)) continue;
+      out.push({
+        id: m.id, name: m.name, kind: m.type === "movie" ? "movie" : "series",
+        posterUrl: m.background ?? m.poster, at: 0,
+        plot: m.description, year: m.releaseInfo, genre: (m.genres ?? []).slice(0, 2).join(", ") || undefined,
+      });
+    }
+    return out.slice(0, 8);
+  }, [fromExplore, addonRows]);
 
   // ===== Filas estilo Netflix (una pasada por el catálogo; ver data/hubRows) =====
   const seenIds = useMemo(
@@ -278,6 +295,10 @@ export function Hub() {
     if (n.kind === "movie") navigate(`/movie/${n.id}`);
     else navigate(`/series/${n.id}?name=${encodeURIComponent(n.name)}`);
   }, [navigate]);
+  const openBill = useCallback((n: BillItem) => {
+    if (fromExplore) openMeta({ id: n.id, type: n.kind, name: n.name });
+    else openNew(n);
+  }, [fromExplore, openMeta, openNew]);
 
   const enterKids = () => { setKidsMode(true); focusWhenReady("HUB_T_0"); };
   const exitKids = () => {
@@ -310,7 +331,7 @@ export function Hub() {
                     <div className="hub-title">{kidsMode ? <>¿Qué vamos a <span>ver</span>?</> : <>¿Qué querés <span>ver</span> hoy?</>}</div>
                   </div>
                 </div>
-                {!fromExplore ? <HubBillboard items={billItems} onOpen={openNew} /> : null}
+                <HubBillboard items={fromExplore ? exploreBill : billItems} onOpen={openBill} tag={fromExplore ? "DESTACADO" : "NOVEDAD"} />
                 <FocusZone zone="hub:tiles" preferred="HUB_T_0" className="hub-grid">
                   {tiles.map((t, i) => (
                     <FocusableButton key={t.id} focusKey={`HUB_T_${i}`} className="hub-tile" onEnterPress={() => onTile(t.id)}>
@@ -396,9 +417,10 @@ function newTag(at: number): string {
 }
 
 /** Novedad destacada rotativa con sinopsis. Rota sola, sin tocar el resto. */
-const HubBillboard = memo(function HubBillboard({ items, onOpen }: {
+const HubBillboard = memo(function HubBillboard({ items, onOpen, tag = "NOVEDAD" }: {
   items: BillItem[];
   onOpen: (n: BillItem) => void;
+  tag?: string;
 }) {
   const [idx, setIdx] = useState(0);
   useEffect(() => {
@@ -413,7 +435,7 @@ const HubBillboard = memo(function HubBillboard({ items, onOpen }: {
       {bill.posterUrl ? <PosterImg className="hub-bill-img" src={bill.posterUrl} /> : null}
       <div className="hub-bill-grad" />
       <div className="hub-bill-c">
-        <div className="hub-bill-tag">NOVEDAD · {bill.kind === "movie" ? "PELÍCULA" : "SERIE"}</div>
+        <div className="hub-bill-tag">{tag} · {bill.kind === "movie" ? "PELÍCULA" : "SERIE"}</div>
         <div className="hub-bill-t">{bill.name}</div>
         {bill.year || bill.genre ? <div className="hub-bill-m">{[bill.year, bill.genre].filter(Boolean).join(" · ")}</div> : null}
         {bill.plot ? <div className="hub-bill-p">{bill.plot}</div> : null}

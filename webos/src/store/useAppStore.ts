@@ -18,6 +18,11 @@ const VODSOURCE_KEY = "iptv.vodSource.v1";       // Películas y Series: "iptv" 
 /** Título de Explorar (complementos) guardado: para Felix y para favoritos. */
 export interface StremioTitle { type: string; id: string; name: string; poster?: string }
 
+/** ¿Algún complemento trae catálogos de películas o series? */
+function hasVodCatalogs(list: InstalledAddon[]): boolean {
+  return list.some((a) => (a.manifest.catalogs ?? []).some((c) => c.type === "movie" || c.type === "series"));
+}
+
 /** Id de favorito de un título de Explorar (no choca con los de la lista IPTV). */
 export const stremioFavId = (type: string, id: string) => `stremio:${type}:${id}`;
 
@@ -555,7 +560,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   debrid: loadJson<Partial<Record<DebridKind, DebridCreds>>>(DEBRID_KEY, {}),
   debridMain: loadJson<DebridKind | null>(`${DEBRID_KEY}.main`, null),
   kidsStremio: loadJson<StremioTitle[]>(KIDS_STREMIO_KEY, []),
-  vodSource: loadJson<"iptv" | "explore">(VODSOURCE_KEY, "iptv") === "explore" ? "explore" : "iptv",
+  vodSource: (() => {
+    // Si el usuario no eligió: Explorar apenas hay un complemento con catálogos
+    // de películas o series (si no, Películas y Series quedarían en la lista IPTV
+    // aunque haya configurado los complementos).
+    const saved = loadJson<string | null>(VODSOURCE_KEY, null);
+    if (saved === "explore" || saved === "iptv") return saved;
+    return hasVodCatalogs(loadJson<InstalledAddon[]>(ADDONS_KEY, [])) ? "explore" : "iptv";
+  })(),
   remoteCode: (() => {
     try {
       let c = localStorage.getItem(REMOTECODE_KEY);
@@ -787,6 +799,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const next = i >= 0 ? cur.map((x, j) => (j === i ? a : x)) : [...cur, a];
     saveJson(ADDONS_KEY, next);
     set({ addons: next });
+    // Primer complemento con catálogos y el usuario no eligió: pasar a Explorar.
+    if (loadJson<string | null>(VODSOURCE_KEY, null) === null && hasVodCatalogs(next)) set({ vodSource: "explore" });
   },
   removeAddon: (base) => {
     const next = get().addons.filter((x) => x.base !== base);

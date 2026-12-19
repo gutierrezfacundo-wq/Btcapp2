@@ -26,7 +26,17 @@ class StremioStore(context: Context) {
 
     fun mainCreds(): DebridCreds? = _main.value?.let { _debrid.value[it] }
 
-    private val _vodSource = MutableStateFlow(if (prefs.getString("vod_source", "iptv") == "explore") "explore" else "iptv")
+    // Si el usuario no eligió: Explorar apenas hay un complemento con catálogos
+    // de películas o series.
+    private val _vodSource = MutableStateFlow(
+        when (prefs.getString("vod_source", null)) {
+            "explore" -> "explore"
+            "iptv" -> "iptv"
+            else -> if (hasVodCatalogs(_addons.value)) "explore" else "iptv"
+        },
+    )
+
+    private fun hasVodCatalogs(list: List<Addon>) = list.any { a -> a.catalogs.any { it.type == "movie" || it.type == "series" } }
     /** De dónde salen las pestañas Películas y Series: "iptv" (la lista) o "explore" (complementos). */
     val vodSource = _vodSource.asStateFlow()
 
@@ -91,6 +101,8 @@ class StremioStore(context: Context) {
         val cur = _addons.value
         val i = cur.indexOfFirst { it.base == a.base || it.id == a.id }
         saveAddons(if (i >= 0) cur.mapIndexed { j, x -> if (j == i) a else x } else cur + a)
+        // Primer complemento con catálogos y el usuario no eligió: pasar a Explorar.
+        if (prefs.getString("vod_source", null) == null && hasVodCatalogs(_addons.value)) _vodSource.value = "explore"
     }
 
     fun removeAddon(base: String) = saveAddons(_addons.value.filter { it.base != base })
