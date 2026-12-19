@@ -13,6 +13,7 @@ import type { DebridCreds, DebridKind } from "../data/debrid";
 const ADDONS_KEY = "iptv.addons.v1";   // complementos de Stremio instalados
 const DEBRID_KEY = "iptv.debrid.v1";   // cuentas de TorBox / Real-Debrid
 const KIDS_STREMIO_KEY = "iptv.kidsStremio.v1"; // títulos de Explorar aptos para Felix
+const VODSOURCE_KEY = "iptv.vodSource.v1";       // Películas y Series: "iptv" o "explore"
 
 /** Título de Explorar (complementos) guardado: para Felix y para favoritos. */
 export interface StremioTitle { type: string; id: string; name: string; poster?: string }
@@ -475,6 +476,9 @@ interface AppState {
   setDebridMain: (k: DebridKind) => void;
   /** Títulos de Explorar que Felix puede ver (en modo Felix, Explorar muestra solo estos). */
   kidsStremio: StremioTitle[];
+  /** De dónde salen Películas y Series del menú y del Inicio: la lista IPTV o Explorar (complementos). */
+  vodSource: "iptv" | "explore";
+  setVodSource: (v: "iptv" | "explore") => void;
   toggleKidsStremio: (t: StremioTitle) => void;
   setNativeSubs: (on: boolean) => void;
   setSubtitleScale: (s: "s" | "m" | "l") => void;
@@ -551,6 +555,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   debrid: loadJson<Partial<Record<DebridKind, DebridCreds>>>(DEBRID_KEY, {}),
   debridMain: loadJson<DebridKind | null>(`${DEBRID_KEY}.main`, null),
   kidsStremio: loadJson<StremioTitle[]>(KIDS_STREMIO_KEY, []),
+  vodSource: loadJson<"iptv" | "explore">(VODSOURCE_KEY, "iptv") === "explore" ? "explore" : "iptv",
   remoteCode: (() => {
     try {
       let c = localStorage.getItem(REMOTECODE_KEY);
@@ -803,6 +808,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     saveJson(DEBRID_KEY, next);
     saveJson(`${DEBRID_KEY}.main`, main);
     set({ debrid: next, debridMain: main });
+  },
+  setVodSource: (v) => {
+    saveJson(VODSOURCE_KEY, v);
+    set({ vodSource: v });
   },
   toggleKidsStremio: (t) => {
     const cur = get().kidsStremio;

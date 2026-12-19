@@ -14,6 +14,14 @@ import { useRailNav } from "../hooks/useRailNav";
 import { restoreFocus, focusWhenReady } from "../navigation/focusMemory";
 import { computeBecauseRowCached, computeCatalogRowsCached, type BillItem, type RailItem } from "../data/hubRows";
 import type { HistoryItem } from "../store/useAppStore";
+import { useAddonRows, type AddonRow, type AddonRowDef } from "../hooks/useAddonRows";
+import { browsableCatalogs, type MetaPreview } from "../data/stremio";
+
+/** Filas de complementos en el Inicio, como máximo. */
+const HUB_ADDON_ROWS = 6;
+const TYPE_LABEL: Record<string, string> = { movie: "Películas", series: "Series" };
+/** "stremio:<tipo>:<id>" → [tipo, id] (favoritos e historial de Explorar). */
+const stremioRef = (id: string) => /^stremio:([^:]+):(.+)$/.exec(id);
 
 type SectionId = "live" | "movies" | "series" | "favorites";
 
@@ -56,6 +64,11 @@ export function Hub() {
 
   // Modo Felix (niños)
   const kidsMode = useAppStore((s) => s.kidsMode);
+  // Películas y Series desde Explorar (complementos) en vez de la lista IPTV.
+  const vodSource = useAppStore((s) => s.vodSource);
+  const fromExplore = vodSource === "explore";
+  const addons = useAppStore((s) => s.addons);
+  const kidsStremio = useAppStore((s) => s.kidsStremio);
   const setKidsMode = useAppStore((s) => s.setKidsMode);
   const parentalPin = useAppStore((s) => s.parentalPin);
   const kidsPrefs = useAppStore((s) => s.kidsPrefs);
@@ -100,24 +113,27 @@ export function Hub() {
   const tiles: { id: SectionId; title: string; sub: string; icon: string }[] = kidsMode
     ? [
         { id: "live", title: "Tele", sub: kidsCounts.live ? `${kidsCounts.live} canales` : "Sin canales aptos", icon: "smart_display" },
-        { id: "movies", title: "Pelis", sub: moviesLoaded ? `${kidsCounts.movies} pelis` : "Cargar al entrar", icon: "animation" },
-        { id: "series", title: "Dibujitos", sub: seriesLoaded ? `${kidsCounts.series} series` : "Cargar al entrar", icon: "smart_toy" },
+        { id: "movies", title: "Pelis", sub: fromExplore ? `${kidsStremio.filter((x) => x.type === "movie").length} pelis` : moviesLoaded ? `${kidsCounts.movies} pelis` : "Cargar al entrar", icon: "animation" },
+        { id: "series", title: "Dibujitos", sub: fromExplore ? `${kidsStremio.filter((x) => x.type === "series").length} series` : seriesLoaded ? `${kidsCounts.series} series` : "Cargar al entrar", icon: "smart_toy" },
       ]
     : [
         { id: "live", title: "En vivo", sub: liveChannels.length ? `${liveChannels.length.toLocaleString()} canales` : busy ? "Cargando…" : "—", icon: "live_tv" },
-        { id: "movies", title: "Películas", sub: moviesLoaded ? `${movieCount.toLocaleString()} títulos` : "Cargar al entrar", icon: "movie" },
-        { id: "series", title: "Series", sub: seriesLoaded ? `${seriesCount.toLocaleString()} títulos` : "Cargar al entrar", icon: "video_library" },
+        { id: "movies", title: "Películas", sub: fromExplore ? "Desde Explorar" : moviesLoaded ? `${movieCount.toLocaleString()} títulos` : "Cargar al entrar", icon: "movie" },
+        { id: "series", title: "Series", sub: fromExplore ? "Desde Explorar" : seriesLoaded ? `${seriesCount.toLocaleString()} títulos` : "Cargar al entrar", icon: "video_library" },
         { id: "favorites", title: "Favoritos", sub: `${favorites.length} guardados`, icon: "star" },
       ];
 
   // "Seguir viendo" lleva al detalle (película/serie) o al canal, no directo al player.
   const openHistory = useCallback((h: { id: string; name: string; kind: string; route: string }) => {
-    if (h.kind === "movie") navigate(`/movie/${h.id}`);
+    const st = stremioRef(h.id);
+    if (st) navigate(h.route || `/meta/${encodeURIComponent(st[1])}/${encodeURIComponent(st[2])}?name=${encodeURIComponent(h.name)}`);
+    else if (h.kind === "movie") navigate(`/movie/${h.id}`);
     else if (h.kind === "series-episode") navigate(`/series/${h.id.replace(/^series:/, "")}?name=${encodeURIComponent(h.name)}`);
     else { setUi({ tab: "live", selectedChannelId: h.id }); navigate("/home?tab=live"); }
   }, [navigate, setUi]);
 
   const onTile = (id: SectionId) => {
+    if (fromExplore && (id === "movies" || id === "series")) { navigate(`/explore?type=${id === "movies" ? "movie" : "series"}`); return; }
     // Navegamos al instante; la sección muestra su propio spinner mientras carga.
     if (id === "movies" && !moviesLoaded) ensureMovies();
     else if (id === "series" && !seriesLoaded) ensureSeries();
@@ -170,7 +186,14 @@ export function Hub() {
     const items = new Set(kidsPrefs.items);
     const kLive = new Set(kidsPrefs.live), kMov = new Set(kidsPrefs.movies), kSer = new Set(kidsPrefs.series);
     const out: typeof history = [];
+    const kidsSt = new Set(kidsStremio.map((x) => `stremio:${x.type}:${x.id}`));
     for (const h of history) {
+      // De Explorar: sin categorías del proveedor; en modo Felix, solo lo marcado.
+      if (stremioRef(h.id)) {
+        if (!kidsMode || kidsSt.has(h.id)) out.push(h);
+        if (out.length >= 8) break;
+        continue;
+      }
       const sid = h.id.replace(/^series:/, "");
       const lid = h.id.replace(/^ct:/, "");
       const key = h.kind === "movie" ? `movie:${h.id}` : h.kind === "series-episode" ? `series:${sid}` : `live:${lid}`;
@@ -193,7 +216,40 @@ export function Hub() {
       if (out.length >= 8) break;
     }
     return out;
-  }, [history, historyMeta, catPrefs, kidsMode, kidsPrefs, moviesLoaded, seriesLoaded, liveChannels.length]);
+  }, [history, historyMeta, catPrefs, kidsMode, kidsPrefs, moviesLoaded, seriesLoaded, liveChannels.length, kidsStremio]);
+
+  // ===== Explorar (complementos) en el Inicio =====
+  // Favoritos guardados desde Explorar (en modo Felix, solo los marcados aptos).
+  const exploreFavs = useMemo((): MetaPreview[] => {
+    const kidsSt = new Set(kidsStremio.map((x) => `stremio:${x.type}:${x.id}`));
+    return favorites.filter((f) => stremioRef(f.id) && (!kidsMode || kidsSt.has(f.id))).map((f) => {
+      const [, type, id] = stremioRef(f.id)!;
+      return { id, type, name: f.name, poster: f.logoUrl };
+    });
+  }, [favorites, kidsMode, kidsStremio]);
+  // Con Películas y Series desde Explorar, las sugerencias salen de los catálogos de los complementos.
+  const addonDefs = useMemo((): AddonRowDef[] => {
+    if (!fromExplore || kidsMode) return [];
+    const out: AddonRowDef[] = [];
+    for (const a of addons) for (const c of browsableCatalogs(a)) {
+      if (out.length >= HUB_ADDON_ROWS) break;
+      if (c.type !== "movie" && c.type !== "series") continue;
+      out.push({ key: `${a.base}|${c.type}|${c.id}`, title: `${c.name ?? c.id} · ${TYPE_LABEL[c.type]}`, addon: a, cat: c });
+    }
+    return out;
+  }, [fromExplore, kidsMode, addons]);
+  const fetchedAddonRows = useAddonRows(addonDefs);
+  const addonRows = useMemo((): AddonRow[] => {
+    if (!fromExplore) return [];
+    if (kidsMode) return (["movie", "series"] as const).map((t) => ({
+      key: `kids|${t}`, title: `Para Felix · ${TYPE_LABEL[t]}`,
+      items: kidsStremio.filter((x) => x.type === t).map((x) => ({ id: x.id, type: x.type, name: x.name, poster: x.poster })),
+    }));
+    return fetchedAddonRows;
+  }, [fromExplore, kidsMode, kidsStremio, fetchedAddonRows]);
+  const openMeta = useCallback((m: MetaPreview) => {
+    navigate(`/meta/${encodeURIComponent(m.type)}/${encodeURIComponent(m.id)}?name=${encodeURIComponent(m.name)}`);
+  }, [navigate]);
 
   // ===== Filas estilo Netflix (una pasada por el catálogo; ver data/hubRows) =====
   const seenIds = useMemo(
@@ -254,7 +310,7 @@ export function Hub() {
                     <div className="hub-title">{kidsMode ? <>¿Qué vamos a <span>ver</span>?</> : <>¿Qué querés <span>ver</span> hoy?</>}</div>
                   </div>
                 </div>
-                <HubBillboard items={billItems} onOpen={openNew} />
+                {!fromExplore ? <HubBillboard items={billItems} onOpen={openNew} /> : null}
                 <FocusZone zone="hub:tiles" preferred="HUB_T_0" className="hub-grid">
                   {tiles.map((t, i) => (
                     <FocusableButton key={t.id} focusKey={`HUB_T_${i}`} className="hub-tile" onEnterPress={() => onTile(t.id)}>
@@ -297,13 +353,18 @@ export function Hub() {
                     </FocusZone>
                   </div>
                 ) : null}
-                {newest.length ? (
+                {!fromExplore && newest.length ? (
                   <HubRail title="Novedades" zone="hub:new" keyPrefix="HUB_N" items={newest} onOpen={openNew} withNewTag />
                 ) : null}
                 {shownHistory.length ? (
                   <HubHistory items={shownHistory} progress={progress} seriesAddedAt={historyMeta.seriesAddedAt} onOpen={openHistory} />
                 ) : null}
-                {[becauseRow, ...genreRows].filter((r): r is { title: string; items: RailItem[] } => !!r).map((row, ri) => (
+                {exploreFavs.length ? (
+                  <HubMetaRail title="Tus favoritos de Explorar" zone="hub:xfav" keyPrefix="HUB_XF" items={exploreFavs} onOpen={openMeta} />
+                ) : null}
+                {fromExplore ? addonRows.filter((r) => r.items === null || r.items.length).map((r, ri) => (
+                  <HubMetaRail key={r.key} title={r.title} zone={`hub:x${ri}`} keyPrefix={`HUB_X${ri}`} items={r.items} onOpen={openMeta} />
+                )) : [becauseRow, ...genreRows].filter((r): r is { title: string; items: RailItem[] } => !!r).map((row, ri) => (
                   <HubRail key={row.title} title={row.title} zone={`hub:rail${ri}`} keyPrefix={`HUB_R${ri}`} items={row.items} onOpen={openNew} />
                 ))}
               </div>
@@ -389,6 +450,34 @@ const HubRail = memo(function HubRail({ title, zone, keyPrefix, items, onOpen, w
               {withNewTag ? <span className="hub-mini-tag">{newTag(n.at)}</span> : null}
             </div>
             <div className="hub-mini-t">{n.name}</div>
+          </FocusableButton>
+        ))}
+      </FocusZone>
+    </div>
+  );
+});
+
+/** Fila de títulos de los complementos (Explorar) en el Inicio. */
+const HubMetaRail = memo(function HubMetaRail({ title, zone, keyPrefix, items, onOpen }: {
+  title: string;
+  zone: string;
+  keyPrefix: string;
+  items: MetaPreview[] | null;
+  onOpen: (m: MetaPreview) => void;
+}) {
+  return (
+    <div className="hub-cont">
+      <div className="hub-cont-h">{title}</div>
+      <FocusZone zone={zone} className="hub-rowscroll scroll">
+        {items === null ? (
+          <div className="hub-mini"><div className="hub-mini-p"><span className="spinner" style={{ margin: "auto" }} /></div></div>
+        ) : items.map((m, i) => (
+          <FocusableButton key={`${m.type}-${m.id}`} focusKey={`${keyPrefix}_${i}`} className="hub-mini" onEnterPress={() => onOpen(m)}>
+            <div className="hub-mini-p">
+              {m.poster ? <PosterImg src={m.poster} style={POSTER_FILL} /> : null}
+              {m.imdbRating ? <span className="hub-mini-tag">★ {m.imdbRating}</span> : null}
+            </div>
+            <div className="hub-mini-t">{m.name}</div>
           </FocusableButton>
         ))}
       </FocusZone>

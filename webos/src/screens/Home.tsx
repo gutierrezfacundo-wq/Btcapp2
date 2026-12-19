@@ -157,6 +157,7 @@ export function Home() {
     else if (id === "reload") reload();
     else if (id === "search") navigate("/search");
     else if (id === "explore") navigate("/explore");
+    else if ((id === "movies" || id === "series") && useAppStore.getState().vodSource === "explore") navigate(`/explore?type=${id === "movies" ? "movie" : "series"}`);
     else { setTab(id as Tab); setCategory(null); setQuery(""); setGenre(null); setLang(null); }
   };
 

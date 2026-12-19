@@ -37,6 +37,7 @@ export function MetaDetail() {
   const debridMain = useAppStore((s) => s.debridMain);
   const setDebrid = useAppStore((s) => s.setDebrid);
   const progress = useAppStore((s) => s.progress);
+  const pushHistory = useAppStore((s) => s.pushHistory);
   const prefAudioLang = useAppStore((s) => s.prefAudioLang);
   const kidsMode = useAppStore((s) => s.kidsMode);
   const prefer = kidsMode ? "es" : prefAudioLang;
@@ -130,6 +131,11 @@ export function MetaDetail() {
     const here = `${location.pathname}?name=${encodeURIComponent(name)}${isSeries && video ? `&ep=${encodeURIComponent(video.id)}` : ""}`;
     const st = encodeB64Url({ from: here, cid: `stremio:${vid}`, ak: `stremio:${id}` });
     const title = epTitle ? `${name} · ${epTitle}` : name;
+    // "Seguir viendo" del Inicio: vuelve a la ficha (los enlaces vencen), con la barra de progreso.
+    pushHistory({
+      id: favId, name, route: here, posterUrl: meta?.poster, sub: epTitle || undefined,
+      kind: isSeries ? "series-episode" : "movie", cid: `stremio:${vid}`,
+    });
     navigate(`/player?url=${encodeURIComponent(url)}&title=${encodeURIComponent(title)}&st=${st}`);
   };
 

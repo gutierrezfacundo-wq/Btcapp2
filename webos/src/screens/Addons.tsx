@@ -43,6 +43,8 @@ export function Addons() {
   const setDebridMain = useAppStore((s) => s.setDebridMain);
   const companionUrl = useAppStore((s) => s.companionUrl);
   const kidsMode = useAppStore((s) => s.kidsMode);
+  const vodSource = useAppStore((s) => s.vodSource);
+  const setVodSource = useAppStore((s) => s.setVodSource);
   useEffect(() => { if (kidsMode) navigate("/explore", { replace: true }); }, [kidsMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { ref, focusKey } = useFocusable({ trackChildren: true, focusKey: "ADDONS" });
@@ -227,6 +229,22 @@ export function Addons() {
                   <Icon name={confirmRemove === a.base ? "delete" : "extension"} className="fav-go" />
                 </FocusableButton>
               ))}
+
+              <div className="sep" />
+              <div className="src-h-t">Películas y Series</div>
+              <div className="ad-desc">
+                De dónde salen las secciones Películas y Series (del menú y del Inicio): de tu lista IPTV, o de
+                Explorar (los catálogos de tus complementos, reproducidos con TorBox o Real-Debrid). La lista IPTV
+                sigue para En vivo, y Explorar siempre está en su botón del menú.
+              </div>
+              <FocusZone zone="addons:vod" className="pair-btns">
+                <FocusableButton focusKey="AD_VOD_IPTV" className={`btn ${vodSource === "iptv" ? "primary" : ""}`} onEnterPress={() => setVodSource("iptv")}>
+                  {vodSource === "iptv" ? <Icon name="check" /> : null} Lista IPTV
+                </FocusableButton>
+                <FocusableButton focusKey="AD_VOD_EXPLORE" className={`btn ${vodSource === "explore" ? "primary" : ""}`} onEnterPress={() => setVodSource("explore")}>
+                  {vodSource === "explore" ? <Icon name="check" /> : null} Explorar (complementos)
+                </FocusableButton>
+              </FocusZone>
 
               <div className="sep" />
               <div className="src-h-t">TorBox y Real-Debrid</div>

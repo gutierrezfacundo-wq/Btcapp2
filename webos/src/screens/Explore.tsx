@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useAddonRows as useRows, type AddonRow as Row } from "../hooks/useAddonRows";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import { useAppStore } from "../store/useAppStore";
 import {
-  browsableCatalogs, fetchCatalog, searchableCatalogs,
+  browsableCatalogs, searchableCatalogs,
   type InstalledAddon, type ManifestCatalog, type MetaPreview,
 } from "../data/stremio";
 import { FocusableButton } from "../components/FocusableButton";
@@ -18,41 +19,16 @@ import { useRailNav } from "../hooks/useRailNav";
 import { useBack } from "../navigation/backStack";
 import { focusWhenReady, restoreFocus } from "../navigation/focusMemory";
 
-interface Row { key: string; title: string; items: MetaPreview[] | null; error?: boolean }
 
 /** Filas como máximo en la portada (un complemento puede traer decenas de catálogos). */
 const MAX_ROWS = 16;
 const TYPE_LABEL: Record<string, string> = { movie: "Películas", series: "Series", tv: "TV", channel: "Canales" };
 
-let lastQuery = "";
+/** Búsqueda que se conserva al volver de una ficha (por pantalla: todo / películas / series). */
+const lastQuery: Record<string, string> = {};
 
 function initials(s: string) {
   return s.split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
-}
-
-/** Pide varios catálogos con pocas conexiones a la vez y va completando las filas. */
-function useRows(defs: { key: string; title: string; addon: InstalledAddon; cat: ManifestCatalog; extra?: Record<string, string> }[]) {
-  const [rows, setRows] = useState<Row[]>([]);
-  const sig = defs.map((d) => d.key + JSON.stringify(d.extra ?? {})).join("|");
-  useEffect(() => {
-    let alive = true;
-    setRows(defs.map((d) => ({ key: d.key, title: d.title, items: null })));
-    const queue = defs.map((d, i) => ({ d, i }));
-    const worker = async () => {
-      for (let job = queue.shift(); job && alive; job = queue.shift()) {
-        const { d, i } = job;
-        let items: MetaPreview[] = [];
-        let error = false;
-        try { items = (await fetchCatalog(d.addon, d.cat, d.extra)).slice(0, 40); } catch { error = true; }
-        if (!alive) return;
-        setRows((cur) => cur.map((r, j) => (j === i ? { ...r, items, error } : r)));
-      }
-    };
-    for (let w = 0; w < 4; w++) void worker();
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sig]);
-  return rows;
 }
 
 export function Explore() {
@@ -61,10 +37,14 @@ export function Explore() {
   const addons = useAppStore((s) => s.addons);
   const kidsMode = useAppStore((s) => s.kidsMode);
   const kidsStremio = useAppStore((s) => s.kidsStremio);
-  const [query, setQuery] = useState(lastQuery);
-  const [debounced, setDebounced] = useState(lastQuery.trim());
+  // ?type=movie|series: Películas o Series cuando salen de Explorar (Ajustes).
+  const [params] = useSearchParams();
+  const only = params.get("type") === "movie" || params.get("type") === "series" ? params.get("type")! : null;
+  const qKey = only ?? "all";
+  const [query, setQuery] = useState(lastQuery[qKey] ?? "");
+  const [debounced, setDebounced] = useState((lastQuery[qKey] ?? "").trim());
   useEffect(() => {
-    lastQuery = query;
+    lastQuery[qKey] = query;
     const t = window.setTimeout(() => setDebounced(query.trim()), 500);
     return () => window.clearTimeout(t);
   }, [query]);
@@ -77,29 +57,31 @@ export function Explore() {
     for (const a of addons) {
       for (const c of browsableCatalogs(a)) {
         if (out.length >= MAX_ROWS) break;
+        if (only && c.type !== only) continue;
         out.push({ key: `${a.base}|${c.type}|${c.id}`, title: `${c.name ?? c.id} · ${TYPE_LABEL[c.type] ?? c.type}`, addon: a, cat: c });
       }
     }
     return out;
-  }, [addons]);
+  }, [addons, only]);
   const searchDefs = useMemo(() => {
     if (debounced.length < 2) return [];
     const out: { key: string; title: string; addon: InstalledAddon; cat: ManifestCatalog; extra: Record<string, string> }[] = [];
     for (const a of addons) {
       for (const c of searchableCatalogs(a)) {
+        if (only && c.type !== only) continue;
         out.push({ key: `s|${a.base}|${c.type}|${c.id}`, title: `${TYPE_LABEL[c.type] ?? c.type} · ${a.manifest.name}`, addon: a, cat: c, extra: { search: debounced } });
       }
     }
     return out;
-  }, [addons, debounced]);
+  }, [addons, debounced, only]);
   const searching = !kidsMode && debounced.length >= 2;
   const fetched = useRows(kidsMode ? [] : searching ? searchDefs : homeDefs);
   // Modo Felix: solo lo marcado como apto, sin buscador ni complementos.
-  const kidsRows = useMemo((): Row[] => (["movie", "series"] as const).map((t) => ({
+  const kidsRows = useMemo((): Row[] => (["movie", "series"] as const).filter((t) => !only || t === only).map((t) => ({
     key: `kids|${t}`,
     title: `Para Felix · ${TYPE_LABEL[t]}`,
     items: kidsStremio.filter((x) => x.type === t).map((x) => ({ id: x.id, type: x.type, name: x.name, poster: x.poster })),
-  })), [kidsStremio]);
+  })), [kidsStremio, only]);
   const rows = kidsMode ? kidsRows : fetched;
   const shown = rows.filter((r) => r.items === null || r.items.length > 0);
 
@@ -109,7 +91,8 @@ export function Explore() {
     if (restored.current) return;
     restored.current = true;
     const firstKids = kidsMode ? kidsStremio[0] : undefined;
-    restoreFocus("explore", kidsMode ? (firstKids ? `EX_0_${kidsStremio.find((x) => x.type === "movie")?.id ?? firstKids.id}` : "RAIL_explore")
+    const kidsFirst = kidsStremio.find((x) => (only ? x.type === only : x.type === "movie")) ?? (only ? undefined : firstKids);
+    restoreFocus(`explore:${qKey}`, kidsMode ? (kidsFirst ? `EX_0_${kidsFirst.id}` : "RAIL_explore")
       : addons.length ? "EXP_SEARCH" : "EXP_ADDONS");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -123,13 +106,13 @@ export function Explore() {
   return (
     <FocusContext.Provider value={focusKey}>
       <div className="ascreen" ref={ref}>
-        <TopBar title="Explorar" />
+        <TopBar title={only ? TYPE_LABEL[only] : "Explorar"} />
         <div className="a-body">
-          <Rail active="explore" onSelect={railNav} />
+          <Rail active={only === "movie" ? "movies" : only === "series" ? "series" : "explore"} onSelect={railNav} />
           <div className="a-screen">
             <div className="grd">
               <div className="grd-h">
-                <div className="grd-htitle"><span className="grd-title">Explorar</span>
+                <div className="grd-htitle"><span className="grd-title">{only ? TYPE_LABEL[only] : "Explorar"}</span>
                   <span className="grd-count">{addons.length} complemento{addons.length === 1 ? "" : "s"}</span></div>
                 {!kidsMode ? (
                   <div className="grd-sortwrap">
@@ -141,7 +124,7 @@ export function Explore() {
                 {addons.length && !kidsMode ? (
                   <div className="grd-search">
                     <Icon name="search" />
-                    <FocusableInput focusKey="EXP_SEARCH" value={query} onChange={setQuery} placeholder="Buscar películas y series…"
+                    <FocusableInput focusKey="EXP_SEARCH" value={query} onChange={setQuery} placeholder={only === "movie" ? "Buscar películas…" : only === "series" ? "Buscar series…" : "Buscar películas y series…"}
                       onDone={() => {
                         if (!firstCard) return false;
                         focusWhenReady(`EX_0_${firstCard.id}`);
@@ -160,7 +143,7 @@ export function Explore() {
                   {searching ? `Sin resultados para «${debounced}»` : "Tus complementos no traen catálogos para mostrar."}
                 </div></div>
               ) : (
-                <FocusZone zone="explore" className="grd-scroll scroll">
+                <FocusZone zone={`explore:${qKey}`} className="grd-scroll scroll">
                   {shown.map((r, ri) => (
                     <div className="vr-row" key={r.key}>
                       <div className="vr-h">{r.title}</div>
