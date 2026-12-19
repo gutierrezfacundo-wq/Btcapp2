@@ -119,6 +119,7 @@ fun HomeScreen(
     onOpenSeries: (id: String, title: String) -> Unit,
     onOpenPlaylists: () -> Unit,
     onOpenExplore: () -> Unit = {},
+    onOpenMeta: (type: String, id: String, name: String) -> Unit = { _, _, _ -> },
 ) {
     val vm: HomeViewModel = viewModel(factory = HomeViewModel.Factory(container))
     val state by vm.state.collectAsState()
@@ -225,6 +226,10 @@ fun HomeScreen(
                             if (parentalPin.isEmpty()) vm.setKidsMode(false) else showPinVerify = true
                         }) {
                             Icon(Icons.Outlined.Lock, contentDescription = "Salir del modo Felix")
+                        }
+                        // En modo Felix, Explorar muestra solo lo marcado como apto.
+                        IconButton(onClick = onOpenExplore) {
+                            Icon(Icons.Outlined.Explore, contentDescription = "Explorar")
                         }
                     } else {
                         IconButton(onClick = {
@@ -361,7 +366,7 @@ fun HomeScreen(
                         loadError = state.catalog.seriesError,
                         onRetry = vm::refresh,
                     )
-                    HomeTab.Favorites -> FavoritesAndCollectionsTab(vm = vm, onPlay = onPlay)
+                    HomeTab.Favorites -> FavoritesAndCollectionsTab(vm = vm, onPlay = onPlay, onOpenMeta = onOpenMeta)
                     // Downloads ya se resolvió arriba (funciona sin internet).
                     HomeTab.Downloads -> Unit
                 }

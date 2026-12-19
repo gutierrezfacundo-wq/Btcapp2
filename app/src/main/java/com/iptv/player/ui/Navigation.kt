@@ -87,6 +87,7 @@ fun AppNavGraph(
                 onOpenSeries = { id, title -> navController.navigate(Routes.seriesDetail(id, title)) },
                 onOpenPlaylists = { navController.navigate(Routes.Playlists) },
                 onOpenExplore = { navController.navigate(Routes.Explore) },
+                onOpenMeta = { type, id, name -> navController.navigate(Routes.meta(type, id, name)) },
             )
         }
         composable(Routes.Explore) {

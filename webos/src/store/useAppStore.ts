@@ -12,6 +12,13 @@ import type { DebridCreds, DebridKind } from "../data/debrid";
 
 const ADDONS_KEY = "iptv.addons.v1";   // complementos de Stremio instalados
 const DEBRID_KEY = "iptv.debrid.v1";   // cuentas de TorBox / Real-Debrid
+const KIDS_STREMIO_KEY = "iptv.kidsStremio.v1"; // títulos de Explorar aptos para Felix
+
+/** Título de Explorar (complementos) guardado: para Felix y para favoritos. */
+export interface StremioTitle { type: string; id: string; name: string; poster?: string }
+
+/** Id de favorito de un título de Explorar (no choca con los de la lista IPTV). */
+export const stremioFavId = (type: string, id: string) => `stremio:${type}:${id}`;
 
 function loadJson<T>(key: string, fallback: T): T {
   try { const v = JSON.parse(localStorage.getItem(key) || "null"); return v ?? fallback; } catch { return fallback; }
@@ -466,6 +473,9 @@ interface AppState {
   setDebrid: (c: DebridCreds) => void;
   removeDebrid: (k: DebridKind) => void;
   setDebridMain: (k: DebridKind) => void;
+  /** Títulos de Explorar que Felix puede ver (en modo Felix, Explorar muestra solo estos). */
+  kidsStremio: StremioTitle[];
+  toggleKidsStremio: (t: StremioTitle) => void;
   setNativeSubs: (on: boolean) => void;
   setSubtitleScale: (s: "s" | "m" | "l") => void;
   setEpgOffsetH: (h: number) => void;
@@ -540,6 +550,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   addons: loadJson<InstalledAddon[]>(ADDONS_KEY, []),
   debrid: loadJson<Partial<Record<DebridKind, DebridCreds>>>(DEBRID_KEY, {}),
   debridMain: loadJson<DebridKind | null>(`${DEBRID_KEY}.main`, null),
+  kidsStremio: loadJson<StremioTitle[]>(KIDS_STREMIO_KEY, []),
   remoteCode: (() => {
     try {
       let c = localStorage.getItem(REMOTECODE_KEY);
@@ -792,6 +803,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     saveJson(DEBRID_KEY, next);
     saveJson(`${DEBRID_KEY}.main`, main);
     set({ debrid: next, debridMain: main });
+  },
+  toggleKidsStremio: (t) => {
+    const cur = get().kidsStremio;
+    const has = cur.some((x) => x.type === t.type && x.id === t.id);
+    const next = has ? cur.filter((x) => !(x.type === t.type && x.id === t.id)) : [...cur, t];
+    saveJson(KIDS_STREMIO_KEY, next);
+    set({ kidsStremio: next });
   },
   setDebridMain: (k) => {
     if (!get().debrid[k]) return;

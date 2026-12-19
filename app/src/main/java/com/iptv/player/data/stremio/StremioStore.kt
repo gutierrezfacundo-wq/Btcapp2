@@ -26,6 +26,38 @@ class StremioStore(context: Context) {
 
     fun mainCreds(): DebridCreds? = _main.value?.let { _debrid.value[it] }
 
+    /** Título de Explorar guardado (para Felix). */
+    data class Title(val type: String, val id: String, val name: String, val poster: String?)
+
+    private val _kids = MutableStateFlow(loadKids())
+    /** Títulos de Explorar que Felix puede ver (en modo Felix, Explorar muestra solo estos). */
+    val kidsTitles = _kids.asStateFlow()
+
+    private fun loadKids(): List<Title> = runCatching {
+        val arr = JSONArray(prefs.getString("kids_titles", "[]"))
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            Title(o.getString("type"), o.getString("id"), o.getString("name"), o.optString("poster").ifEmpty { null })
+        }
+    }.getOrDefault(emptyList())
+
+    fun toggleKids(t: Title) {
+        val cur = _kids.value
+        val next = if (cur.any { it.type == t.type && it.id == t.id }) cur.filterNot { it.type == t.type && it.id == t.id } else cur + t
+        val arr = JSONArray()
+        next.forEach { arr.put(JSONObject().put("type", it.type).put("id", it.id).put("name", it.name).put("poster", it.poster ?: "")) }
+        prefs.edit().putString("kids_titles", arr.toString()).apply()
+        _kids.value = next
+    }
+
+    companion object {
+        /** Id de favorito de un título de Explorar (no choca con los de la lista IPTV). */
+        fun favId(type: String, id: String) = "stremio:$type:$id"
+        private val FAV = Regex("^stremio:([^:]+):(.+)$")
+        /** (tipo, id) de un favorito de Explorar, o null si es de la lista IPTV. */
+        fun parseFavId(favId: String): Pair<String, String>? = FAV.find(favId)?.let { it.groupValues[1] to it.groupValues[2] }
+    }
+
     private fun loadAddons(): List<Addon> {
         val raw = prefs.getString("addons", null) ?: return emptyList()
         return runCatching {

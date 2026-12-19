@@ -24,7 +24,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.ChildCare
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Delete
@@ -108,6 +111,8 @@ fun ExploreScreen(
     onBack: () -> Unit,
 ) {
     val addons by container.stremioStore.addons.collectAsState()
+    val kids by container.preferencesStore.kidsMode.collectAsState(initial = false)
+    val kidsTitles by container.stremioStore.kidsTitles.collectAsState()
     var query by rememberSaveable { mutableStateOf(lastQuery) }
     var debounced by remember { mutableStateOf(lastQuery.trim()) }
     LaunchedEffect(query) {
@@ -116,8 +121,9 @@ fun ExploreScreen(
         debounced = query.trim()
     }
     val searching = debounced.length >= 2
-    val defs: List<Triple<String, String, Pair<Addon, Catalog>>> = remember(addons, debounced) {
-        if (searching) addons.flatMap { a ->
+    val defs: List<Triple<String, String, Pair<Addon, Catalog>>> = remember(addons, debounced, kids) {
+        if (kids) emptyList()
+        else if (searching) addons.flatMap { a ->
             Stremio.searchable(a).map { c -> Triple("s|${a.base}|${c.type}|${c.id}", "${TYPE_LABEL[c.type] ?: c.type} · ${a.name}", a to c) }
         } else addons.flatMap { a ->
             Stremio.browsable(a).map { c -> Triple("${a.base}|${c.type}|${c.id}", "${c.name ?: c.id} · ${TYPE_LABEL[c.type] ?: c.type}", a to c) }
@@ -137,19 +143,28 @@ fun ExploreScreen(
             }
         }
     }
-    val shown = rows.filter { it.items == null || it.items.isNotEmpty() }
+    // Modo Felix: solo lo marcado como apto, sin buscador ni complementos.
+    val shown = if (kids) listOf("movie", "series").map { t ->
+        Row("kids|$t", "Para Felix · ${TYPE_LABEL[t]}", kidsTitles.filter { it.type == t }.map { MetaPreview(it.id, it.type, it.name, it.poster, null, null) })
+    }.filter { it.items!!.isNotEmpty() } else rows.filter { it.items == null || it.items.isNotEmpty() }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Explorar") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Volver") } },
-                actions = { IconButton(onClick = onOpenAddons) { Icon(Icons.Outlined.Extension, "Complementos") } },
+                actions = { if (!kids) IconButton(onClick = onOpenAddons) { Icon(Icons.Outlined.Extension, "Complementos") } },
             )
         },
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
-            if (addons.isEmpty()) {
+            if (kids && shown.isEmpty()) {
+                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text("Todavía no hay películas ni series de Explorar marcadas para Felix.")
+                }
+                return@Column
+            }
+            if (addons.isEmpty() && !kids) {
                 Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Todavía no agregaste complementos.", style = MaterialTheme.typography.titleMedium)
                     Text("Sumá catálogos y fuentes desde Complementos.", Modifier.padding(top = 8.dp))
@@ -157,7 +172,7 @@ fun ExploreScreen(
                 }
                 return@Column
             }
-            OutlinedTextField(
+            if (!kids) OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true,
                 leadingIcon = { Icon(Icons.Outlined.Search, null) },
                 placeholder = { Text("Buscar películas y series…") },
@@ -216,6 +231,12 @@ fun MetaScreen(
     val kids by container.preferencesStore.kidsMode.collectAsState(initial = false)
     val prefer = if (kids) "es" else prefAudio.lowercase().take(2)
     val scope = rememberCoroutineScope()
+    val kidsTitles by container.stremioStore.kidsTitles.collectAsState()
+    val isKidsOk = kidsTitles.any { it.type == type && it.id == id }
+    // Modo Felix: solo lo marcado como apto.
+    LaunchedEffect(kids, isKidsOk) { if (kids && !isKidsOk) onBack() }
+    val favId = com.iptv.player.data.stremio.StremioStore.favId(type, id)
+    val isFav by container.database.favoriteDao().isFavorite(favId).collectAsState(initial = false)
 
     var meta by remember { mutableStateOf<Meta?>(null) }
     var metaDone by remember { mutableStateOf(false) }
@@ -320,6 +341,29 @@ fun MetaScreen(
                         )
                         meta?.description?.let { Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp)) }
                     }
+                }
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = isFav,
+                        onClick = {
+                            scope.launch {
+                                val dao = container.database.favoriteDao()
+                                if (isFav) dao.remove(favId)
+                                else dao.upsert(com.iptv.player.data.local.FavoriteEntity(
+                                    favId, title, favId, meta?.poster,
+                                    (if (isSeries) com.iptv.player.data.model.MediaKind.SERIES_EPISODE else com.iptv.player.data.model.MediaKind.MOVIE).ordinal,
+                                ))
+                            }
+                        },
+                        leadingIcon = { Icon(if (isFav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null) },
+                        label = { Text(if (isFav) "En favoritos" else "Favorito") },
+                    )
+                    if (!kids) FilterChip(
+                        selected = isKidsOk,
+                        onClick = { container.stremioStore.toggleKids(com.iptv.player.data.stremio.StremioStore.Title(type, id, title, meta?.poster)) },
+                        leadingIcon = { Icon(Icons.Outlined.ChildCare, null) },
+                        label = { Text(if (isKidsOk) "Apto para Felix ✓" else "Apto para Felix") },
+                    )
                 }
             }
             if (isSeries && episode == null) {
@@ -445,6 +489,8 @@ fun AddonsScreen(container: AppContainer, onBack: () -> Unit) {
     val main by store.main.collectAsState()
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
+    val kids by container.preferencesStore.kidsMode.collectAsState(initial = false)
+    LaunchedEffect(kids) { if (kids) onBack() }
 
     var url by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }

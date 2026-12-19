@@ -582,7 +582,10 @@ export function Home() {
               <FavScreen
                 favorites={favorites}
                 onOpen={(f) => {
-                  if (f.kind === "movie") navigate(`/movie/${f.id}`);
+                  // De Explorar (complementos): "stremio:<tipo>:<id>".
+                  const st = /^stremio:([^:]+):(.+)$/.exec(f.id);
+                  if (st) navigate(`/meta/${encodeURIComponent(st[1])}/${encodeURIComponent(st[2])}?name=${encodeURIComponent(f.name)}`);
+                  else if (f.kind === "movie") navigate(`/movie/${f.id}`);
                   else if (f.kind === "series-episode") navigate(`/series/${f.id.replace(/^series:/, "")}?name=${encodeURIComponent(f.name)}`);
                   else { setSelectedChannelId(f.id); setTab("live"); }
                 }}

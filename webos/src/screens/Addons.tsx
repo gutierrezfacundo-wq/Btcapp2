@@ -42,6 +42,8 @@ export function Addons() {
   const removeDebrid = useAppStore((s) => s.removeDebrid);
   const setDebridMain = useAppStore((s) => s.setDebridMain);
   const companionUrl = useAppStore((s) => s.companionUrl);
+  const kidsMode = useAppStore((s) => s.kidsMode);
+  useEffect(() => { if (kidsMode) navigate("/explore", { replace: true }); }, [kidsMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { ref, focusKey } = useFocusable({ trackChildren: true, focusKey: "ADDONS" });
   useEffect(() => { focusWhenReady(addons.length ? "AD_URL" : "AD_SUG_0"); }, []); // eslint-disable-line react-hooks/exhaustive-deps

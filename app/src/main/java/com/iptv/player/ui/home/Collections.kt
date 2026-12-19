@@ -147,6 +147,8 @@ private sealed interface FavView {
 fun FavoritesAndCollectionsTab(
     vm: HomeViewModel,
     onPlay: (url: String, title: String) -> Unit,
+    /** Favoritos de Explorar: abren su ficha (sus enlaces no se guardan, vencen). */
+    onOpenMeta: (type: String, id: String, name: String) -> Unit = { _, _, _ -> },
 ) {
     val collections by vm.collections.collectAsState()
     val favorites by vm.favorites.collectAsState()
@@ -192,11 +194,25 @@ fun FavoritesAndCollectionsTab(
         }
         FavView.Favorites -> {
             BackHandler { view = FavView.Root }
-            val favChannels = favorites.map { it.toChannel() }
+            val explore = favorites.filter { com.iptv.player.data.stremio.StremioStore.parseFavId(it.id) != null }
+            val favChannels = favorites.filter { com.iptv.player.data.stremio.StremioStore.parseFavId(it.id) == null }.map { it.toChannel() }
             Column(Modifier.fillMaxSize()) {
                 CollectionHeader("❤ Favoritos") { view = FavView.Root }
-                if (favChannels.isEmpty()) EmptyBox()
+                if (favChannels.isEmpty() && explore.isEmpty()) EmptyBox()
                 else LazyColumn(Modifier.fillMaxSize()) {
+                    items(explore, key = { it.id }) { f ->
+                        val (type, id) = com.iptv.player.data.stremio.StremioStore.parseFavId(f.id)!!
+                        ChannelRow(
+                            name = f.name,
+                            subtitle = if (type == "series") "Serie · Explorar" else "Película · Explorar",
+                            logoUrl = f.logoUrl,
+                            isFavorite = true,
+                            onClick = { onOpenMeta(type, id, f.name) },
+                            onToggleFavorite = {
+                                vm.toggleFavorite(f.id, f.name, f.streamUrl, f.logoUrl, com.iptv.player.data.model.MediaKind.entries[f.kindOrdinal])
+                            },
+                        )
+                    }
                     itemsIndexed(favChannels, key = { _, c -> c.id }) { idx, ch ->
                         ChannelRow(
                             name = ch.name,

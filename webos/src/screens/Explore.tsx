@@ -59,6 +59,8 @@ export function Explore() {
   const navigate = useNavigate();
   const railNav = useRailNav();
   const addons = useAppStore((s) => s.addons);
+  const kidsMode = useAppStore((s) => s.kidsMode);
+  const kidsStremio = useAppStore((s) => s.kidsStremio);
   const [query, setQuery] = useState(lastQuery);
   const [debounced, setDebounced] = useState(lastQuery.trim());
   useEffect(() => {
@@ -90,8 +92,15 @@ export function Explore() {
     }
     return out;
   }, [addons, debounced]);
-  const searching = debounced.length >= 2;
-  const rows = useRows(searching ? searchDefs : homeDefs);
+  const searching = !kidsMode && debounced.length >= 2;
+  const fetched = useRows(kidsMode ? [] : searching ? searchDefs : homeDefs);
+  // Modo Felix: solo lo marcado como apto, sin buscador ni complementos.
+  const kidsRows = useMemo((): Row[] => (["movie", "series"] as const).map((t) => ({
+    key: `kids|${t}`,
+    title: `Para Felix · ${TYPE_LABEL[t]}`,
+    items: kidsStremio.filter((x) => x.type === t).map((x) => ({ id: x.id, type: x.type, name: x.name, poster: x.poster })),
+  })), [kidsStremio]);
+  const rows = kidsMode ? kidsRows : fetched;
   const shown = rows.filter((r) => r.items === null || r.items.length > 0);
 
   // Al volver de una ficha: foco en la tarjeta abierta; si no, al buscador.
@@ -99,7 +108,9 @@ export function Explore() {
   useEffect(() => {
     if (restored.current) return;
     restored.current = true;
-    restoreFocus("explore", addons.length ? "EXP_SEARCH" : "EXP_ADDONS");
+    const firstKids = kidsMode ? kidsStremio[0] : undefined;
+    restoreFocus("explore", kidsMode ? (firstKids ? `EX_0_${kidsStremio.find((x) => x.type === "movie")?.id ?? firstKids.id}` : "RAIL_explore")
+      : addons.length ? "EXP_SEARCH" : "EXP_ADDONS");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -120,12 +131,14 @@ export function Explore() {
               <div className="grd-h">
                 <div className="grd-htitle"><span className="grd-title">Explorar</span>
                   <span className="grd-count">{addons.length} complemento{addons.length === 1 ? "" : "s"}</span></div>
-                <div className="grd-sortwrap">
-                  <FocusableButton focusKey="EXP_ADDONS" className="grd-sort" onEnterPress={() => navigate("/addons")}>
-                    <Icon name="extension" /> Complementos
-                  </FocusableButton>
-                </div>
-                {addons.length ? (
+                {!kidsMode ? (
+                  <div className="grd-sortwrap">
+                    <FocusableButton focusKey="EXP_ADDONS" className="grd-sort" onEnterPress={() => navigate("/addons")}>
+                      <Icon name="extension" /> Complementos
+                    </FocusableButton>
+                  </div>
+                ) : null}
+                {addons.length && !kidsMode ? (
                   <div className="grd-search">
                     <Icon name="search" />
                     <FocusableInput focusKey="EXP_SEARCH" value={query} onChange={setQuery} placeholder="Buscar películas y series…"
@@ -136,7 +149,9 @@ export function Explore() {
                   </div>
                 ) : null}
               </div>
-              {!addons.length ? (
+              {kidsMode && !shown.length ? (
+                <div className="grd-scroll"><div className="grd-empty">Todavía no hay películas ni series de Explorar marcadas para Felix.</div></div>
+              ) : !addons.length ? (
                 <div className="grd-scroll"><div className="grd-empty">
                   Todavía no agregaste complementos. Entrá a <b>Complementos</b> para sumar catálogos y fuentes.
                 </div></div>

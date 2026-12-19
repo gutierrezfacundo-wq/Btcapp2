@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
-import { useAppStore } from "../store/useAppStore";
+import { stremioFavId, useAppStore } from "../store/useAppStore";
 import {
   fetchMeta, fetchStreams, magnetOf, sortStreams, streamKind, streamLang, streamQuality, streamSizeGb, videoLabel,
   type AddonStream, type Meta, type Video,
@@ -40,12 +40,26 @@ export function MetaDetail() {
   const prefAudioLang = useAppStore((s) => s.prefAudioLang);
   const kidsMode = useAppStore((s) => s.kidsMode);
   const prefer = kidsMode ? "es" : prefAudioLang;
+  const favorites = useAppStore((s) => s.favorites);
+  const toggleFavorite = useAppStore((s) => s.toggleFavorite);
+  const kidsStremio = useAppStore((s) => s.kidsStremio);
+  const toggleKidsStremio = useAppStore((s) => s.toggleKidsStremio);
+  const favId = stremioFavId(type, id);
+  const isFav = favorites.some((f) => f.id === favId);
+  const isKidsOk = kidsStremio.some((t) => t.type === type && t.id === id);
   const creds = debridMain ? debrid[debridMain] : undefined;
 
   const [meta, setMeta] = useState<Meta | null>(null);
   const [metaDone, setMetaDone] = useState(false);
   const name = meta?.name ?? params.get("name") ?? "Título";
   const isSeries = type === "series" || (meta?.videos?.length ?? 0) > 0;
+  // Modo Felix: solo lo marcado como apto.
+  useEffect(() => { if (kidsMode && !isKidsOk) navigate("/explore", { replace: true }); }, [kidsMode, isKidsOk]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggleFav = () => toggleFavorite({
+    id: favId, name, streamUrl: "", logoUrl: meta?.poster,
+    kind: isSeries ? "series-episode" : "movie",
+    meta: [meta?.releaseInfo, (meta?.genres ?? []).slice(0, 2).join(", ")].filter(Boolean).join(" · ") || undefined,
+  });
 
   useEffect(() => {
     let alive = true;
@@ -229,6 +243,17 @@ export function MetaDetail() {
                     {meta?.description ? <div className="det-syn">{meta.description}</div> : null}
                     {meta?.cast?.length ? <div className="det-syn" style={{ opacity: 0.7 }}>Con {meta.cast.slice(0, 5).join(", ")}</div> : null}
                     {isSeries && video ? <div className="det-syn"><b>{videoLabel(video)}</b> — elegí un enlace</div> : null}
+                    <FocusZone zone="meta:actions" style={{ display: "flex", gap: 14, flexWrap: "wrap", marginTop: 6 }}>
+                      <FocusableButton focusKey="MD_FAV" className="btn" onEnterPress={toggleFav}>
+                        <Icon name={isFav ? "star" : "star_border"} /> {isFav ? "En favoritos" : "Favorito"}
+                      </FocusableButton>
+                      {!kidsMode ? (
+                        <FocusableButton focusKey="MD_KIDS" className={`btn ${isKidsOk ? "kids-on" : ""}`}
+                          onEnterPress={() => toggleKidsStremio({ type, id, name, poster: meta?.poster })}>
+                          <Icon name="child_care" /> {isKidsOk ? "Apto para Felix ✓" : "Apto para Felix"}
+                        </FocusableButton>
+                      ) : null}
+                    </FocusZone>
                   </div>
                 </div>
                 {!isSeries ? streamList : video ? streamList : (
