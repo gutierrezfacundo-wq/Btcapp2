@@ -6,6 +6,7 @@ import { Icon } from "./Icon";
 import { useAppStore } from "../store/useAppStore";
 import { diagnoseStreamError } from "../data/xtream";
 import { attachTs, needsTsShim, type TsHandle } from "../data/tsPlayback";
+import { releaseVideo } from "../data/releaseVideo";
 
 interface Props {
   url: string | null;
@@ -60,10 +61,7 @@ export function VideoPreview({ url, muted = true, onVideoEl, onHls, onResolution
     const video = videoRef.current;
     if (!video || !url) {
       setStatus("idle");
-      if (video) {
-        video.removeAttribute("src");
-        video.load();
-      }
+      releaseVideo(video);
       return;
     }
 
@@ -175,8 +173,7 @@ export function VideoPreview({ url, muted = true, onVideoEl, onHls, onResolution
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
-      video.removeAttribute("src");
-      video.load();
+      releaseVideo(video);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, reloadKey]);

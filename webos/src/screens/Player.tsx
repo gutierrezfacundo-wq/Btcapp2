@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { releaseVideo } from "../data/releaseVideo";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import Hls from "hls.js";
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
@@ -364,9 +365,15 @@ export function Player() {
       setHls(hlsInst);
     } else if (useNativeSource) {
       // El <source> declarativo (con MIME) maneja la fuente; solo cargamos.
+      // (releaseVideo le saca el src al salir: si se reintenta el mismo
+      // contenido React no lo vuelve a poner, así que se repone acá.)
       setHls(null);
+      video.muted = false;
+      const srcEl = video.querySelector("source");
+      if (srcEl && srcEl.getAttribute("src") !== url) srcEl.setAttribute("src", url);
       video.load();
     } else {
+      video.muted = false;
       video.src = url;
       setHls(null);
     }
@@ -388,14 +395,17 @@ export function Player() {
       if (hlsInst) hlsInst.destroy();
       tsHandle?.destroy();
       setHls(null);
-      video.removeAttribute("src");
-      video.load();
+      releaseVideo(video);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, reloadKey, probeReady]);
 
   // Reintentar el modo nativo cuando cambia el contenido; resetear info.
   useEffect(() => { setNativeSrcFailed(false); setRes(null); setBitrate(0); }, [url]);
+
+  // Al salir del reproductor: soltar el video ANTES de que se saque de la
+  // pantalla (los efectos de layout corren antes de quitar el elemento).
+  useLayoutEffect(() => () => releaseVideo(videoRef.current), []);
 
   // Resolución real del video (sirve para HLS y archivos nativos).
   useEffect(() => {
