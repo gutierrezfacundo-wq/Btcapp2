@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
-import { focusWhenReady } from "../navigation/focusMemory";
+import { focusWhenReady, isTyping } from "../navigation/focusMemory";
 import { FocusableButton } from "./FocusableButton";
 import { Icon } from "./Icon";
 import { useAppStore } from "../store/useAppStore";
@@ -38,7 +38,7 @@ export function VideoPreview({ url, muted = true, onVideoEl, onHls, onResolution
   // Al fallar: foco al Reintentar + diagnóstico real (¿conexiones al límite?).
   useEffect(() => {
     if (status !== "error") { setErrDetail(null); return; }
-    focusWhenReady("PV_RETRY");
+    if (!isTyping()) focusWhenReady("PV_RETRY");
     if (source?.kind === "xtream") {
       let alive = true;
       diagnoseStreamError(source).then((d) => { if (alive && d) setErrDetail(d); });

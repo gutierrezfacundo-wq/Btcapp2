@@ -16,6 +16,7 @@ import { Rail } from "../components/Rail";
 import { TopBar } from "../components/TopBar";
 import { Hints } from "../components/Hints";
 import { useRailNav } from "../hooks/useRailNav";
+import { ExploreFilters } from "../components/ExploreFilters";
 import { useBack } from "../navigation/backStack";
 import { focusWhenReady, restoreFocus } from "../navigation/focusMemory";
 
@@ -143,6 +144,7 @@ export function Explore() {
                   {searching ? `Sin resultados para «${debounced}»` : "Tus complementos no traen catálogos para mostrar."}
                 </div></div>
               ) : (
+                <MaybeFilters on={!!only && !kidsMode && !searching} addons={addons} type={only as "movie" | "series"} onOpen={open}>
                 <FocusZone zone={`explore:${qKey}`} className="grd-scroll scroll">
                   {shown.map((r, ri) => (
                     <div className="vr-row" key={r.key}>
@@ -163,6 +165,7 @@ export function Explore() {
                     </div>
                   ))}
                 </FocusZone>
+                </MaybeFilters>
               )}
             </div>
           </div>
@@ -171,4 +174,11 @@ export function Explore() {
       </div>
     </FocusContext.Provider>
   );
+}
+
+/** Filtros (género, año, orden) solo en Películas / Series, sin búsqueda ni modo Felix. */
+function MaybeFilters({ on, addons, type, onOpen, children }: {
+  on: boolean; addons: InstalledAddon[]; type: "movie" | "series"; onOpen: (m: MetaPreview) => void; children: React.ReactNode;
+}) {
+  return on ? <ExploreFilters addons={addons} type={type} onOpen={onOpen}>{children}</ExploreFilters> : <>{children}</>;
 }

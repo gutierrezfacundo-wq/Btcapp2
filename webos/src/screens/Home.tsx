@@ -19,7 +19,7 @@ import { PosterImg } from "../components/PosterImg";
 import { TrackSheet } from "../components/TrackSheet";
 import { FocusZone } from "../components/FocusZone";
 import { useBack } from "../navigation/backStack";
-import { focusWhenReady, restoreFocus } from "../navigation/focusMemory";
+import { focusWhenReady, isTyping, restoreFocus } from "../navigation/focusMemory";
 import { searchKey } from "../data/searchKey";
 import { sortedView, warmSortedViews } from "../data/vodSort";
 
@@ -139,11 +139,16 @@ export function Home() {
   // durante el spinner de carga y el D-pad queda sin foco inicial). En Vivo con
   // canal seleccionado: SIEMPRE volver a ese canal (la lista lo centra sola).
   const liveReady = catalog.liveChannels.length > 0;
+  // Una sola vez por tab: antes también corría cuando terminaba de cargar
+  // OTRA sección de fondo y le sacaba el foco a quien estuviera escribiendo.
+  const initialFocusDone = useRef<string | null>(null);
   useEffect(() => {
     const ready = tab === "live" ? liveReady
       : tab === "favorites" ? true
       : tab === "movies" ? loadedSections.movies : loadedSections.series;
-    if (!ready) return;
+    if (!ready || initialFocusDone.current === tab) return;
+    initialFocusDone.current = tab;
+    if (isTyping()) return;
     if (tab === "live" && selectedChannelId) {
       focusWhenReady(`CH_${selectedChannelId}`, 40);
       return;

@@ -679,3 +679,7 @@ body.kids .a-ch.focused,body.kids .a-cat.focused{background:var(--soft)}
 
 /* Textos explicativos de la pantalla Complementos. */
 .ad-desc{font-size:18px;line-height:1.45;color:var(--muted);max-width:1200px}
+
+/* Filtros de Películas / Series (Explorar) y su grilla. */
+.grd-filters{display:flex;gap:4px;padding:4px 56px 14px;flex-wrap:wrap;position:relative;z-index:5}
+.flt-grid{display:flex;flex-wrap:wrap;gap:22px;padding:6px 0 40px}

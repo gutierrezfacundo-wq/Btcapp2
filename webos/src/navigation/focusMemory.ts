@@ -13,6 +13,17 @@ import {
 
 const mem = new Map<string, string>();
 
+/**
+ * ¿El usuario está escribiendo en un buscador? Los movimientos de foco
+ * AUTOMÁTICOS (terminó de cargar una sección, falló la vista previa…) no
+ * deben ejecutarse en ese momento: sacaban el foco de la caja de búsqueda y
+ * en la TV se cerraba el teclado ("se sale solo").
+ */
+export function isTyping(): boolean {
+  const el = typeof document !== "undefined" ? document.activeElement : null;
+  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA");
+}
+
 export function rememberFocus(scope: string, focusKey: string): void {
   mem.set(scope, focusKey);
 }

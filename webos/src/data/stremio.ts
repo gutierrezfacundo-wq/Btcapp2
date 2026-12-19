@@ -304,3 +304,28 @@ export function videoLabel(v: Video): string {
   const t = v.title || v.name || "";
   return [se, t].filter(Boolean).join(" — ") || v.id;
 }
+
+// ===================== Filtros de catálogo (género, año) =====================
+
+/** Opciones de un "extra" del catálogo (ej. los géneros), o [] si no las da. */
+export function extraOptions(c: ManifestCatalog, name: string): string[] {
+  return (c.extra ?? []).find((e) => e.name === name)?.options ?? [];
+}
+
+const YEAR_OPT = /^(19|20)\d\d$/;
+
+/** ¿Las opciones son años? (Cinemeta usa el extra "genre" con años en su catálogo "Nuevos"). */
+export function isYearList(opts: string[]): boolean {
+  return opts.length > 0 && opts.filter((o) => YEAR_OPT.test(o)).length >= opts.length * 0.8;
+}
+
+/** Catálogo que se filtra por año (extra "genre" obligatorio con años), si hay. */
+export function yearCatalog(a: InstalledAddon, type: string): ManifestCatalog | undefined {
+  return (a.manifest.catalogs ?? []).find((c) => c.type === type
+    && (c.extra ?? []).some((e) => e.name === "genre" && isYearList(e.options ?? [])));
+}
+
+/** ¿El catálogo acepta pedir más resultados (skip)? */
+export function supportsSkip(c: ManifestCatalog): boolean {
+  return (c.extra ?? []).some((e) => e.name === "skip") || (c.extraSupported ?? []).includes("skip");
+}
