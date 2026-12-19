@@ -7,7 +7,7 @@
 // el género sin regex.
 
 import type { Movie, SeriesInfo } from "./types";
-import { bestOfGroups } from "./variants";
+import { bestOfGroups, langRank } from "./variants";
 
 export type HubKind = "movie" | "series";
 
@@ -179,7 +179,7 @@ export function computeBecauseRow(
   // versiones de un mismo título en la fila (se queda la del idioma preferido).
   const prefer = preferLang.toLowerCase().slice(0, 2);
   const items: RailItem[] = [];
-  const langs: (string | undefined)[] = [];
+  const ranks: number[] = [];
   const slotOf = new Map<string, number>();
   const add = (x: Movie | SeriesInfo, kind: "movie" | "series") => {
     const item = kind === "movie" ? movieItem(x as Movie, groupOn) : seriesItem(x as SeriesInfo, groupOn);
@@ -187,13 +187,14 @@ export function computeBecauseRow(
       const key = `${kind}:${x.vg}`;
       const at = slotOf.get(key);
       if (at !== undefined) {
-        if (prefer && x.vLang === prefer && langs[at] !== prefer) { items[at] = item; langs[at] = x.vLang; }
+        const r = langRank(x, prefer);
+        if (r > ranks[at]) { items[at] = item; ranks[at] = r; }
         return;
       }
       slotOf.set(key, items.length);
     }
     items.push(item);
-    langs.push(x.vLang);
+    ranks.push(langRank(x, prefer));
   };
   const sameTitle = (x: Movie | SeriesInfo) => groupOn && src.vg !== undefined && x.vg === src.vg;
   const srcKind = seed.kind === "movie" ? "movie" : "series";

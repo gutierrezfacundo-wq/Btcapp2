@@ -1024,7 +1024,12 @@ function GridScreen({
         </div>
         <div className="grd-search">
           <Icon name="search" />
-          <FocusableInput focusKey="SEARCH_IN" value={query} onChange={onQuery} placeholder={`Buscar ${title.toLowerCase()}…`} />
+          <FocusableInput focusKey="SEARCH_IN" value={query} onChange={onQuery} placeholder={`Buscar ${title.toLowerCase()}…`}
+            onDone={() => {
+              // Terminó de escribir: a los resultados (sin búsqueda, Volver sale como siempre).
+              if (!query.trim() || !items.length) return false;
+              focusWhenReady(`GRD_${items[0].id}`);
+            }} />
         </div>
       </div>
       {/* "scroll": la fila se desliza con el foco (sin eso el foco avanzaba

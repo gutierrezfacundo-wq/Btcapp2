@@ -32,6 +32,8 @@ export interface Movie {
   vTitle?: string;
   vLabel?: string;
   vLang?: string;
+  /** Si es español: latino o de España (por el nombre o la categoría). */
+  vEs?: "lat" | "cast";
   vYear?: string;
   /** Número de grupo de versiones (mismo número = mismo título). */
   vg?: number;
@@ -59,6 +61,8 @@ export interface SeriesInfo {
   vTitle?: string;
   vLabel?: string;
   vLang?: string;
+  /** Si es español: latino o de España (por el nombre o la categoría). */
+  vEs?: "lat" | "cast";
   vYear?: string;
   /** Número de grupo de versiones (mismo número = mismo título). */
   vg?: number;

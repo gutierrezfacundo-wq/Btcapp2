@@ -13,6 +13,7 @@ import { Hints } from "../components/Hints";
 import { useRailNav } from "../hooks/useRailNav";
 import { useBack } from "../navigation/backStack";
 import { searchKey } from "../data/searchKey";
+import { langRank } from "../data/variants";
 
 const MAX_PER_GROUP = 10;   // vista "Todo": pocos por sección
 const MAX_FILTERED = 60;    // ficha específica: lista larga
@@ -39,7 +40,7 @@ function initials(s: string) {
  * los junta; con las versiones agrupadas sigue recorriendo para contar las
  * versiones de cada título (y quedarse con la del idioma preferido).
  */
-function takeMatching<T extends { id: string; vg?: number; vLang?: string }>(
+function takeMatching<T extends { id: string; vg?: number; vLang?: string; vEs?: "lat" | "cast" }>(
   list: T[], lower: string[], q: string, cap: number, ok: (item: T) => boolean,
   groupOn: boolean, prefer: string,
 ): { items: T[]; counts: number[] } {
@@ -55,7 +56,7 @@ function takeMatching<T extends { id: string; vg?: number; vLang?: string }>(
       const at = slot.get(x.vg);
       if (at !== undefined) {
         counts[at]++;
-        if (prefer && x.vLang === prefer && items[at].vLang !== prefer) items[at] = x;
+        if (prefer && langRank(x, prefer) > langRank(items[at], prefer)) items[at] = x;
         continue;
       }
       if (items.length >= cap) continue;
@@ -160,7 +161,13 @@ export function Search() {
             <div className="gsr">
               <div className="gsr-in grd-search">
                 <Icon name="search" />
-                <FocusableInput focusKey="SEARCH_IN" value={query} onChange={setQuery} placeholder="Buscar canales, películas y series…" />
+                <FocusableInput focusKey="SEARCH_IN" value={query} onChange={setQuery} placeholder="Buscar canales, películas y series…"
+                  onDone={() => {
+                    // Terminó de escribir: al primer resultado (sin resultados, Volver sale como siempre).
+                    const first = channels[0] ? `SR_C_${channels[0].id}` : movies[0] ? `SR_M_${movies[0].id}` : series[0] ? `SR_S_${series[0].id}` : null;
+                    if (!first) return false;
+                    focusWhenReady(first);
+                  }} />
               </div>
               <FocusZone zone="search:kinds" className="gsr-kinds">
                 {KINDS.map((k) => (

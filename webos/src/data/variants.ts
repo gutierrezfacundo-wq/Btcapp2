@@ -328,7 +328,41 @@ export function variantInfo(rawName: string): VariantInfo {
  * que tienen valor: el catálogo viaja del worker en lotes y cada campo vacío
  * de 50.000 títulos cuesta.
  */
-export function addVariantFields<T extends { name: string; vKey?: string; vTitle?: string; vLabel?: string; vLang?: string; vYear?: string }>(x: T): T {
+/** ¿La categoría dice de qué español es? ("PELÍCULAS LATINO", "CINE CASTELLANO"). */
+const CAT_LAT = /\b(?:lat|latino|latinos|latam|latinoamerica|latinoamericano|latinoamericanas?|mexicano|mexico)\b/;
+const CAT_CAST = /\b(?:castellano|cast|espana|spain|españa)\b/;
+
+/** Variante del español de una versión: por el nombre o, si no, por la categoría. */
+function spanishOf(label: string | undefined, category: string | undefined): "lat" | "cast" | undefined {
+  if (label) {
+    if (/\bLatino\b/.test(label)) return "lat";
+    if (/\bCastellano\b/.test(label)) return "cast";
+  }
+  if (category) {
+    const c = fold(category);
+    if (CAT_LAT.test(c)) return "lat";
+    if (CAT_CAST.test(c)) return "cast";
+  }
+  return undefined;
+}
+
+/**
+ * Qué tan bien le viene una versión al idioma preferido (más es mejor; 0 = no
+ * es de ese idioma). En español, Latino gana sobre un "Español" sin aclarar, y
+ * ese sobre Castellano: antes daban todas lo mismo y la tarjeta podía mostrar
+ * la de España con la latina escondida entre las versiones.
+ */
+export function langRank(x: { vLang?: string; vEs?: "lat" | "cast" }, prefer: string): number {
+  if (!prefer) return 0;
+  if (prefer === "es") {
+    if (x.vEs === "lat") return 3;
+    if (x.vEs === "cast") return 1;
+    return x.vLang === "es" ? 2 : 0;
+  }
+  return x.vLang === prefer ? 2 : 0;
+}
+
+export function addVariantFields<T extends { name: string; category?: string; vKey?: string; vTitle?: string; vLabel?: string; vLang?: string; vYear?: string; vEs?: "lat" | "cast" }>(x: T): T {
   const v = variantInfo(x.name);
   if (typeof x.name !== "string") x.name = String(x.name ?? "");
   x.vKey = v.key;
@@ -339,6 +373,10 @@ export function addVariantFields<T extends { name: string; vKey?: string; vTitle
   if (v.label) x.vLabel = v.label;
   if (v.lang) x.vLang = v.lang;
   if (v.year) x.vYear = v.year;
+  // Sin marca de idioma en el nombre pero en una categoría "LATINO": también es
+  // latino. (vLang no se toca: lo usa el agrupado.)
+  const es = (!v.lang || v.lang === "es") ? spanishOf(v.label, x.category) : undefined;
+  if (es) x.vEs = es;
   return x;
 }
 
@@ -349,6 +387,7 @@ export interface Variantable {
   name: string;
   vKey?: string;
   vLang?: string;
+  vEs?: "lat" | "cast";
   vYear?: string;
   year?: string;
   /** Número de grupo (asignado con assignVariantGroups): mismo número = mismo título. */
@@ -454,8 +493,10 @@ function splitByYear<T extends Variantable>(members: T[]): T[][] {
 function pickRep<T extends Variantable>(members: T[], preferLang?: string): T {
   if (preferLang && members.length > 1) {
     const p = preferLang.toLowerCase().slice(0, 2);
-    const hit = members.find((m) => m.vLang === p);
-    if (hit) return hit;
+    let best: T | undefined;
+    let bestR = 0;
+    for (const m of members) { const r = langRank(m, p); if (r > bestR) { best = m; bestR = r; } }
+    if (best) return best;
   }
   return members[0];
 }
@@ -504,7 +545,7 @@ export function collapseVariants<T extends Variantable>(list: T[], preferLang?: 
       counts.push(1);
     } else {
       counts[at]++;
-      if (prefer && it.vLang === prefer && items[at].vLang !== prefer) items[at] = it;
+      if (prefer && langRank(it, prefer) > langRank(items[at], prefer)) items[at] = it;
     }
   }
   return { items, counts };
@@ -545,9 +586,9 @@ export function bestOfGroups<T extends Variantable & { addedAt?: number }>(
     const b = best[g];
     if (b < 0) { best[g] = i; continue; }
     const cur = list[b];
-    const xPref = !!prefer && x.vLang === prefer;
-    const curPref = !!prefer && cur.vLang === prefer;
-    if ((xPref && !curPref) || (xPref === curPref && a > (cur.addedAt ?? 0))) best[g] = i;
+    const xr = langRank(x, prefer);
+    const cr = langRank(cur, prefer);
+    if (xr > cr || (xr === cr && a > (cur.addedAt ?? 0))) best[g] = i;
   }
   for (let g = 0; g <= max; g++) {
     if (best[g] >= 0) { items.push(list[best[g]]); at.push(newest[g]); }

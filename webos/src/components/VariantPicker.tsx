@@ -6,7 +6,18 @@ export interface VariantOption {
   id: string;
   /** Lo que distingue a la versión ("Español", "Inglés · 4K"), si el nombre lo dice. */
   vLabel?: string;
+  /** Latino o de España, si se sabe (también por la categoría). */
+  vEs?: "lat" | "cast";
   category?: string;
+}
+
+/** "Latino" / "Castellano" al frente si el nombre no lo decía (salió de la categoría). */
+function versionLabel(v: VariantOption): string | undefined {
+  const es = v.vEs === "lat" ? "Latino" : v.vEs === "cast" ? "Castellano" : undefined;
+  if (!es) return v.vLabel;
+  if (!v.vLabel) return es;
+  if (/Latino|Castellano/.test(v.vLabel)) return v.vLabel;
+  return `${es} · ${v.vLabel.replace(/^Español(?: · )?/, "")}`.replace(/ · $/, "");
 }
 
 /**
@@ -27,8 +38,9 @@ export function VariantPicker({ variants, currentId, focusPrefix, onPick }: {
       <div className="det-vers-h"><Icon name="translate" /> {variants.length} versiones</div>
       <FocusZone zone={`${focusPrefix}:zone`} preferred={`${focusPrefix}_${currentId}`} className="det-vers-row">
         {variants.map((v, i) => {
-          const label = v.vLabel || v.category || `Versión ${i + 1}`;
-          const sub = v.vLabel && v.category ? v.category : undefined;
+          const shown = versionLabel(v);
+          const label = shown || v.category || `Versión ${i + 1}`;
+          const sub = shown && v.category ? v.category : undefined;
           return (
             <FocusableButton
               key={v.id}
