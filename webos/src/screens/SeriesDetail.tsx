@@ -10,7 +10,7 @@ import { Rail } from "../components/Rail";
 import { TopBar } from "../components/TopBar";
 import { Hints } from "../components/Hints";
 import { useRailNav } from "../hooks/useRailNav";
-import { encodeB64Url } from "../data/b64url";
+import { buildSeriesQueue, episodeRoute } from "../data/seriesQueue";
 import { useBack } from "../navigation/backStack";
 import { focusWhenReady } from "../navigation/focusMemory";
 import { FocusZone } from "../components/FocusZone";
@@ -140,23 +140,15 @@ export function SeriesDetail() {
   const toggleFav = () => toggleFavorite({ id: favId, name: title, streamUrl: seasonEpisodes[0]?.streamUrl ?? episodes?.[0]?.streamUrl ?? "", logoUrl: info?.posterUrl ?? meta?.posterUrl, kind: "series-episode", meta: favMeta });
   // Ruta del reproductor con todo el contexto DENTRO de la URL (?st=):
   // location.state se pierde en webOS y en "Seguir viendo".
-  const routeFor = (ep: Episode): string => {
-    const ft = `${title} · T${ep.seasonNumber} · E${ep.episodeNumber}`;
-    const epMeta = `T${ep.seasonNumber} · E${ep.episodeNumber}${ep.duration ? ` · ${ep.duration}` : ""}`;
-    const st = encodeB64Url({
-      from: `/series/${id}?name=${encodeURIComponent(title)}&season=${ep.seasonNumber}${fromSearch ? "&from=search" : ""}`,
-      cid: ep.id,
-      fav: { id: `series:${id}`, name: title, streamUrl: ep.streamUrl, logoUrl: info?.posterUrl, kind: "series-episode", meta: favMeta },
-    });
-    return `/player?url=${encodeURIComponent(ep.streamUrl)}&title=${encodeURIComponent(ft)}&meta=${encodeURIComponent(epMeta)}&st=${st}`;
-  };
+  const sctx = { id, title, posterUrl: info?.posterUrl, favMeta, fromSearch };
+  const routeFor = (ep: Episode): string => episodeRoute(ep, sctx);
 
   const play = (ep: Episode) => {
     const route = routeFor(ep);
     const epMeta = `T${ep.seasonNumber} · E${ep.episodeNumber}${ep.duration ? ` · ${ep.duration}` : ""}`;
     pushHistory({ id: `series:${id}`, name: title, route, posterUrl: info?.posterUrl, sub: epMeta, kind: "series-episode", cid: ep.id, category: info?.category });
-    // Cola de la temporada: habilita "Siguiente episodio" al terminar cada uno.
-    setPlayQueue(seasonEpisodes.map((e) => ({ route: routeFor(e), label: `T${e.seasonNumber} · E${e.episodeNumber}`, url: e.streamUrl })));
+    // Cola de toda la serie: habilita "Siguiente" / "Anterior" en el reproductor.
+    setPlayQueue(buildSeriesQueue(episodes ?? seasonEpisodes, { ...sctx, posterUrl: info?.posterUrl ?? meta?.posterUrl }));
     navigate(route);
   };
 

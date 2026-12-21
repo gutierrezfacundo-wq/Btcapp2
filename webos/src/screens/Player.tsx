@@ -8,10 +8,11 @@ import { Icon } from "../components/Icon";
 import { TrackSheet } from "../components/TrackSheet";
 import { useAppStore, type FavoriteItem } from "../store/useAppStore";
 import { decodeB64Url } from "../data/b64url";
+import { buildSeriesQueue, type QueueItem } from "../data/seriesQueue";
 import { useBack } from "../navigation/backStack";
 import { focusWhenReady } from "../navigation/focusMemory";
 import { getMediaId, watchEmbeddedTracks, selectTrack, setSubtitleEnable, type EmbeddedTrackInfo } from "../webos/embeddedTracks";
-import { diagnoseStreamError } from "../data/xtream";
+import { diagnoseStreamError, loadSeriesEpisodes } from "../data/xtream";
 import { langMatches, sameLanguage, spanishVariant, type AudioDesc } from "../data/langs";
 import { cachedProbe, isProbeable, probeAudio, type ProbedAudio } from "../data/audioProbe";
 import { isPlayPauseKey, RemoteKey } from "../webos/remote-keys";
@@ -258,24 +259,41 @@ export function Player() {
   // exponga/renderice los subtítulos embebidos. Fallback a video.src si falla.
   const useNativeSource = IS_WEBOS && nativeSubs && !isHls && !nativeSrcFailed;
 
-  // ===== Siguiente episodio (cola armada por SeriesDetail) =====
+  // ===== Siguiente / anterior episodio (cola armada por SeriesDetail) =====
   const playQueue = useAppStore((s) => s.playQueue);
   const [showNext, setShowNext] = useState(false);
   const showNextRef = useRef(false); showNextRef.current = showNext;
   const [nextIn, setNextIn] = useState<number | null>(null);
-  const nextItem = useMemo(() => {
-    const idx = playQueue.findIndex((q) => q.url === url);
-    return idx >= 0 && idx + 1 < playQueue.length ? playQueue[idx + 1] : null;
-  }, [playQueue, url]);
-  const goNext = () => {
-    if (!nextItem) return;
+  const qIdx = useMemo(() => playQueue.findIndex((q) => q.url === url), [playQueue, url]);
+  const nextItem = qIdx >= 0 && qIdx + 1 < playQueue.length ? playQueue[qIdx + 1] : null;
+  const prevItem = qIdx > 0 ? playQueue[qIdx - 1] : null;
+  // Abierto desde "Seguir viendo" (sin pasar por la ficha): armar la cola acá.
+  useEffect(() => {
+    if (qIdx >= 0) return;
+    const sid = rst.fav?.id?.startsWith("series:") ? rst.fav.id.slice(7) : "";
+    const src = useAppStore.getState().source;
+    if (!sid || src?.kind !== "xtream") return;
+    let live = true;
+    loadSeriesEpisodes(src, sid).then(({ episodes, meta: m }) => {
+      if (!live || !episodes.some((e) => e.streamUrl === url)) return;
+      useAppStore.getState().setPlayQueue(buildSeriesQueue(episodes, {
+        id: sid, title: rst.fav?.name ?? "", posterUrl: rst.fav?.logoUrl ?? m.posterUrl, favMeta: rst.fav?.meta,
+        fromSearch: !!from?.includes("from=search"),
+      }));
+    }).catch(() => undefined);
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url, qIdx]);
+  const goTo = (item: QueueItem | null) => {
+    if (!item) return;
     persistProgress();
     setShowNext(false);
-    navigate(nextItem.route);
+    navigate(item.route);
     window.setTimeout(() => {
-      if (window.location.hash !== `#${nextItem.route}`) window.location.hash = `#${nextItem.route}`;
+      if (window.location.hash !== `#${item.route}`) window.location.hash = `#${item.route}`;
     }, 60);
   };
+  const goNext = () => goTo(nextItem);
   useEffect(() => {
     if (showNext) focusWhenReady("PL_NEXT");
   }, [showNext]);
@@ -300,6 +318,24 @@ export function Player() {
     return () => window.clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showNext]);
+
+  // Tarjeta de los últimos 10 segundos (como Netflix): miniatura y nombre del
+  // siguiente episodio; al terminar pasa solo, salvo que se elija "Ver créditos".
+  const [upDismissed, setUpDismissed] = useState(false);
+  const remaining = dur - cur;
+  const upNext = !!nextItem && dur > 60 && remaining > 0 && remaining <= 10 && !upDismissed && !showNext && !error;
+  const upNextRef = useRef(false); upNextRef.current = upNext;
+  const endedGoesNext = useRef<() => boolean>(() => false);
+  endedGoesNext.current = () => {
+    if (!nextItem || upDismissed || dur <= 60) return false;
+    goNext();
+    return true;
+  };
+  useEffect(() => { setUpDismissed(false); }, [url]);
+  // Si vuelve hacia atrás en la barra, la tarjeta puede volver a aparecer.
+  useEffect(() => { if (upDismissed && remaining > 15) setUpDismissed(false); }, [upDismissed, remaining]);
+  useEffect(() => { if (upNext) focusWhenReady("PL_UPNEXT"); }, [upNext]);
+  const dismissUpNext = () => { setUpDismissed(true); focusWhenReady("PL_SEEK"); };
 
   // ===== Favoritos / Continuar viendo =====
   const cid = rst.cid;
@@ -479,7 +515,10 @@ export function Player() {
     };
     const onPlay = () => setPaused(false);
     const onPause = () => { setPaused(true); persistProgress(); };
-    const onEnded = () => { setShowNext(true); showOverlay(); };
+    const onEnded = () => {
+      if (endedGoesNext.current()) return;
+      setShowNext(true); showOverlay();
+    };
     v.addEventListener("timeupdate", onTime);
     v.addEventListener("durationchange", onTime);
     v.addEventListener("play", onPlay);
@@ -575,6 +614,7 @@ export function Player() {
   // con el overlay de "siguiente episodio" visible, cancela la cuenta regresiva.
   useBack(() => {
     if (showNextRef.current) { cancelNext(); return; }
+    if (upNextRef.current) { dismissUpNext(); return; }
     goBack();
   });
 
@@ -659,11 +699,17 @@ export function Player() {
               <span className="ply-time" style={{ textAlign: "right" }}>{fmt(dur)}</span>
             </div>
             <div className="ply-ctrls">
+              {prevItem ? (
+                <FocusableButton className="ply-btn" onEnterPress={() => goTo(prevItem)}><Icon name="skip_previous" /> Anterior</FocusableButton>
+              ) : null}
               <FocusableButton className="ply-btn" onEnterPress={() => seek(-10)}><Icon name="replay_10" /> 10s</FocusableButton>
               <FocusableButton className="ply-btn playing" onEnterPress={togglePlay}>
                 <Icon name={paused ? "play_arrow" : "pause"} /> {paused ? "Reproducir" : "Pausa"}
               </FocusableButton>
               <FocusableButton className="ply-btn" onEnterPress={() => seek(10)}><Icon name="forward_10" /> 10s</FocusableButton>
+              {nextItem ? (
+                <FocusableButton focusKey="PL_NEXTEP" className="ply-btn" onEnterPress={goNext}><Icon name="skip_next" /> Siguiente</FocusableButton>
+              ) : null}
               <FocusableButton focusKey="PL_TRACKS" className="ply-btn" onEnterPress={() => { setTracksOpen((v) => !v); showOverlay(); }}>
                 <Icon name="tune" /> Audio y subtítulos
               </FocusableButton>
@@ -688,13 +734,31 @@ export function Player() {
               if (audioKey) setTitleAudio(audioKey, { lang: d.lang, index, variant: spanishVariant(d.lang, d.name) });
             }}
             onClose={() => { setTracksOpen(false); focusWhenReady("PL_TRACKS"); }} /> : null}
+          {upNext && nextItem ? (
+            <div className={`ply-up ${overlayVisible ? "lift" : ""}`}>
+              <div className="ply-up-img">
+                {nextItem.thumb ? <img src={nextItem.thumb} alt="" /> : <Icon name="movie" size={56} />}
+              </div>
+              <div className="ply-up-b">
+                <div className="ply-up-k">Siguiente episodio</div>
+                <div className="ply-up-t">{nextItem.label}{nextItem.title ? ` · ${nextItem.title}` : ""}</div>
+                <div className="ply-up-btns">
+                  <FocusableButton focusKey="PL_UPNEXT" className="btn primary ply-up-go" onEnterPress={goNext}>
+                    <span className="ply-up-fill" style={{ width: `${Math.min(100, Math.max(0, ((10 - remaining) / 10) * 100))}%` }} />
+                    <Icon name="play_arrow" /> Reproducir · {Math.ceil(remaining)}s
+                  </FocusableButton>
+                  <FocusableButton className="btn" onEnterPress={dismissUpNext}>Ver créditos</FocusableButton>
+                </div>
+              </div>
+            </div>
+          ) : null}
           {showNext ? (
             <div className="ply-next">
               <div className="ply-next-t">Fin del episodio</div>
               {nextItem ? (
                 <>
                   <FocusableButton focusKey="PL_NEXT" className="btn primary" onEnterPress={goNext}>
-                    <Icon name="skip_next" /> Siguiente: {nextItem.label}{nextIn !== null ? ` · ${nextIn}s` : ""}
+                    <Icon name="skip_next" /> Siguiente: {nextItem.label}{nextItem.title ? ` · ${nextItem.title}` : ""}{nextIn !== null ? ` · ${nextIn}s` : ""}
                   </FocusableButton>
                   <FocusableButton className="btn" onEnterPress={cancelNext}>
                     Cancelar

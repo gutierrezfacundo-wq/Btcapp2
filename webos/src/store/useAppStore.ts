@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { QueueItem } from "../data/seriesQueue";
 import type { Catalog, EpgProgram, MediaKind, Movie, SavedSource, SeriesInfo, SourceConfig } from "../data/types";
 import { xtreamXmltvUrl } from "../data/types";
 import { loadM3uCatalog } from "../data/m3uCatalog";
@@ -434,8 +435,8 @@ interface AppState {
   kidsTimerEndsAt: number | null;
   /** Código fijo del control remoto por celular (se genera una sola vez). */
   remoteCode: string;
-  /** Cola de reproducción (episodios de la temporada en curso) para "siguiente episodio". */
-  playQueue: { route: string; label: string; url: string }[];
+  /** Cola de reproducción (episodios de la serie en curso) para "siguiente episodio". */
+  playQueue: QueueItem[];
   epgByChannel: Map<string, EpgProgram[]>;
 
   /** Indica si una seccion VOD ya se cargo a demanda. */
@@ -500,7 +501,7 @@ interface AppState {
   toggleKidsItem: (id: string) => void;
   /** Arranca el temporizador del modo Felix (minutos) o lo apaga (null). */
   setKidsTimer: (minutes: number | null) => void;
-  setPlayQueue: (q: { route: string; label: string; url: string }[]) => void;
+  setPlayQueue: (q: QueueItem[]) => void;
 }
 
 const emptyCatalog: Catalog = {
