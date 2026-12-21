@@ -27,6 +27,14 @@ export function langMatches(value: string | undefined | null, pref: string): boo
   return (LANG_ALIASES[pref] ?? [pref]).some((a) => v === a || words.includes(a));
 }
 
+/** ¿Dos etiquetas son el mismo idioma? ("spa" y "es-419", "eng" y "en"...). */
+export function sameLanguage(a: string | undefined | null, b: string | undefined | null): boolean {
+  const x = (a || "").toLowerCase().trim(), y = (b || "").toLowerCase().trim();
+  if (!x || !y) return false;
+  if (x === y || x.split(/[-_]/)[0] === y.split(/[-_]/)[0]) return true;
+  return Object.keys(LANG_ALIASES).some((k) => langMatches(x, k) && langMatches(y, k));
+}
+
 export const AUDIO_LANG_OPTIONS = [
   { id: "", label: "Sin preferencia" },
   { id: "es", label: "Español (latino si hay dos)" },

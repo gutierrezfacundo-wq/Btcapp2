@@ -12,7 +12,7 @@ import { useBack } from "../navigation/backStack";
 import { focusWhenReady } from "../navigation/focusMemory";
 import { getMediaId, watchEmbeddedTracks, selectTrack, setSubtitleEnable, type EmbeddedTrackInfo } from "../webos/embeddedTracks";
 import { diagnoseStreamError } from "../data/xtream";
-import { langMatches, spanishVariant, type AudioDesc } from "../data/langs";
+import { langMatches, sameLanguage, spanishVariant, type AudioDesc } from "../data/langs";
 import { cachedProbe, isProbeable, probeAudio, type ProbedAudio } from "../data/audioProbe";
 import { isPlayPauseKey, RemoteKey } from "../webos/remote-keys";
 import { IS_WEBOS } from "../platform";
@@ -115,12 +115,22 @@ function initialAudioIndex(tracks: AudioDesc[], titleKey: string): number {
 function embeddedDescs(t: EmbeddedTrackInfo | null, probed: ProbedAudio[] | null): AudioDesc[] {
   if (!t) return [];
   const ok = !!probed && probed.length === t.audio.length;
-  return t.audio.map((x, i) => ({
-    lang: (ok && probed![i].lang) || x.language || "",
-    name: ok ? probed![i].name : undefined,
-    codec: ok ? probed![i].codec : undefined,
-    ch: ok ? probed![i].ch : undefined,
-  }));
+  if (ok) {
+    return t.audio.map((x, i) => ({
+      lang: probed![i].lang || x.language || "",
+      name: probed![i].name, codec: probed![i].codec, ch: probed![i].ch,
+    }));
+  }
+  // La TV a veces cuenta distinto (omite pistas que no sabe decodificar):
+  // se empareja por idioma y en orden (la 2ª "spa" de la TV = la 2ª española del archivo).
+  const used = new Set<number>();
+  return t.audio.map((x) => {
+    const j = probed ? probed.findIndex((p, k) => !used.has(k) && sameLanguage(p.lang, x.language)) : -1;
+    if (j < 0) return { lang: x.language || "" };
+    used.add(j);
+    const p = probed![j];
+    return { lang: p.lang || x.language || "", name: p.name, codec: p.codec, ch: p.ch };
+  });
 }
 
 export function Player() {
@@ -672,6 +682,7 @@ export function Player() {
           {tracksOpen ? <TrackSheet hls={hls} video={videoRef.current} embedded={embTracks} embeddedMediaId={embMediaId}
             embeddedAudioIndex={embAudIdx}
             embeddedAudio={embeddedDescs(embTracks, probedAudio)}
+            audioHint={!probeNeeded ? "No se pudo leer este tipo de archivo para ver cuál es latino" : !probedAudio ? "No se pudo leer el archivo para ver cuál es latino" : "El archivo no indica cuál es latino y cuál de España"}
             onAudioPicked={(d, index) => {
               setEmbAudIdx(index);
               if (audioKey) setTitleAudio(audioKey, { lang: d.lang, index, variant: spanishVariant(d.lang, d.name) });

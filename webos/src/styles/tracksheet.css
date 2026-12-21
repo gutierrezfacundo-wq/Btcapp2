@@ -137,3 +137,11 @@
   font-size: 21px;
   color: var(--muted);
 }
+
+.tsh-note {
+  margin-top: 6px;
+  max-width: 340px;
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--muted, #9aa);
+}

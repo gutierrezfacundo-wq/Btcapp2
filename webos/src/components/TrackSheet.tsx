@@ -130,6 +130,7 @@ export function TrackSheet({
   embeddedMediaId,
   embeddedAudioIndex,
   embeddedAudio,
+  audioHint,
   onAudioPicked,
   onClose,
 }: {
@@ -142,6 +143,8 @@ export function TrackSheet({
   embeddedAudioIndex?: number;
   /** Idioma/nombre de cada pista embebida (completado con lo leído del archivo). */
   embeddedAudio?: AudioDesc[];
+  /** Por qué no se pudo distinguir Latino/España (se muestra si hay pistas repetidas). */
+  audioHint?: string;
   /** El usuario eligió un audio: el Player lo recuerda para ese título. */
   onAudioPicked?: (track: AudioDesc, index: number) => void;
   onClose: () => void;
@@ -318,6 +321,7 @@ export function TrackSheet({
     ];
   }
 
+  const audioRepeated = audio.some((o, i) => audio.findIndex((x) => x.label === o.label) !== i);
   audio = distinguish(audio);
 
   // Columna Tamaño (solo cuando hay subtítulos para renderizar).
@@ -394,7 +398,8 @@ export function TrackSheet({
               ? column("tsh:quality", "Calidad", quality, false)
               : null}
             {audio.length
-              ? column("tsh:audio", "Audio", audio, startInAudio)
+              ? column("tsh:audio", "Audio", audio, startInAudio,
+                  audioRepeated && audioHint && useEmbedded ? <div className="tsh-note">{audioHint}</div> : undefined)
               : null}
             {column("tsh:subs", "Subtítulos", subs, !startInAudio)}
             {sizes.length ? column("tsh:size", "Tamaño", sizes, false) : null}

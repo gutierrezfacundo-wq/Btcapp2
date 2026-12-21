@@ -8,7 +8,8 @@
 export interface ProbedAudio { lang?: string; name?: string; codec?: string; ch?: number }
 
 const MAX_BYTES = 512 * 1024;
-const TIMEOUT_MS = 2500;
+// Los paneles IPTV suelen tardar en responder (redirecciones, validación).
+const TIMEOUT_MS = 4000;
 const CACHE_KEY = "iptv.audioProbe.v2";
 /** MP4 sin "faststart": el índice (moov) está al final; se lee aparte. */
 const TAIL_BYTES = 6 * 1024 * 1024;
@@ -50,7 +51,7 @@ export function cachedProbe(url: string): ProbedAudio[] | null | undefined {
 
 /**
  * Pistas de audio del archivo, o null si no se pudo saber. Nunca tarda más de
- * ~2,5 s (unos 5 s si es un MP4 con el índice al final) y nunca falla: ante cualquier problema devuelve null y se sigue igual.
+ * ~4 s (unos 7 s si es un MP4 con el índice al final) y nunca falla: ante cualquier problema devuelve null y se sigue igual.
  */
 export function probeAudio(url: string): Promise<ProbedAudio[] | null> {
   const c = loadCache()[url];
@@ -60,15 +61,21 @@ export function probeAudio(url: string): Promise<ProbedAudio[] | null> {
   const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
   const p = (async () => {
     try {
-      const head = await readRange(url, 0, MAX_BYTES, TIMEOUT_MS, ctrl, true);
+      const head = await readRange(url, 0, MAX_BYTES, TIMEOUT_MS, ctrl, parseAudio,
+        (b) => b.length >= 64 * 1024 && (mp4MoovAt(b) > 0 || mkvTracksAt(b) > 0));
       if (!head) return null;
       let out = head.parsed;
       if (!out) {
         // MP4 con el índice al final: buscarlo donde termina el último bloque.
         const at = mp4MoovAt(head.buf);
+        // MKV con las pistas más adelante: el índice del principio dice dónde.
+        const mk = at > 0 ? 0 : mkvTracksAt(head.buf);
         if (at > 0 && (!head.total || at < head.total)) {
-          const tail = await readRange(url, at, TAIL_BYTES, TAIL_TIMEOUT_MS, ctrl, false);
-          if (tail) out = parseMp4Moov(tail.buf, 0);
+          const tail = await readRange(url, at, TAIL_BYTES, TAIL_TIMEOUT_MS, ctrl, (b) => parseMp4Moov(b, 0));
+          if (tail) out = tail.parsed;
+        } else if (mk > 0 && (!head.total || mk < head.total)) {
+          const tr = await readRange(url, mk, MAX_BYTES, TAIL_TIMEOUT_MS, ctrl, parseMkvTracksAt0);
+          if (tr) out = tr.parsed;
         }
       }
       // Solo se guarda lo que se pudo leer: un corte de red no debe quedar
@@ -87,7 +94,8 @@ export function probeAudio(url: string): Promise<ProbedAudio[] | null> {
 }
 
 async function readRange(
-  url: string, from: number, max: number, ms: number, ctrl: AbortController | null, header: boolean,
+  url: string, from: number, max: number, ms: number, ctrl: AbortController | null,
+  parse: (b: Uint8Array) => ProbedAudio[] | null, giveUp?: (b: Uint8Array) => boolean,
 ): Promise<{ buf: Uint8Array; total: number; parsed: ProbedAudio[] | null } | null> {
   let timer = 0;
   // Cada tramo tiene su propio corte; se aborta la conexión al terminar.
@@ -113,14 +121,14 @@ async function readRange(
         buf.set(value.subarray(0, take), n);
         n += take;
         // El encabezado ya alcanza: cortar apenas se pueda.
-        const got = header ? parseAudio(buf.subarray(0, n)) : parseMp4Moov(buf.subarray(0, n), 0);
+        const got = parse(buf.subarray(0, n));
         if (got) { reader.cancel().catch(() => undefined); return { buf: buf.subarray(0, n), total, parsed: got }; }
         // Ya se ve que el índice no está al principio: no seguir bajando video.
-        if (header && n >= 64 * 1024 && mp4MoovAt(buf.subarray(0, n)) > 0) break;
+        if (giveUp?.(buf.subarray(0, n))) break;
       }
       reader.cancel().catch(() => undefined);
       const b = buf.subarray(0, n);
-      return { buf: b, total, parsed: header ? parseAudio(b) : parseMp4Moov(b, 0) };
+      return { buf: b, total, parsed: parse(b) };
     })();
     return await Promise.race([read, timeout]);
   } catch {
@@ -159,7 +167,67 @@ function str(b: Uint8Array, start: number, end: number): string {
 
 const SEGMENT = 0x18538067, TRACKS = 0x1654ae6b, TRACK_ENTRY = 0xae, TRACK_TYPE = 0x83,
   LANGUAGE = 0x22b59c, LANGUAGE_IETF = 0x22b59d, NAME = 0x536e, CLUSTER = 0x1f43b675,
-  CODEC_ID = 0x86, AUDIO = 0xe1, CHANNELS = 0x9f;
+  CODEC_ID = 0x86, AUDIO = 0xe1, CHANNELS = 0x9f,
+  SEEK_HEAD = 0x114d9b74, SEEK = 0x4dbb, SEEK_ID = 0x53ab, SEEK_POS = 0x53ac;
+
+/** Inicio de los datos del Segment, o -1. */
+function mkvSegmentStart(b: Uint8Array): number {
+  const h = vint(b, 0, true); if (!h || h.v !== 0x1a45dfa3) return -1;
+  const hs = vint(b, h.len, false); if (!hs || hs.v < 0) return -1;
+  const pos = h.len + hs.len + hs.v;
+  const seg = vint(b, pos, true); if (!seg || seg.v !== SEGMENT) return -1;
+  const ss = vint(b, pos + seg.len, false); if (!ss) return -1;
+  return pos + seg.len + ss.len;
+}
+
+/**
+ * Si las pistas (Tracks) NO están entre lo leído pero el índice del principio
+ * (SeekHead) dice dónde están, devuelve esa posición; si no, 0.
+ */
+export function mkvTracksAt(b: Uint8Array): number {
+  const start = mkvSegmentStart(b); if (start < 0) return 0;
+  let pos = start;
+  let at = 0;
+  while (pos < b.length) {
+    const id = vint(b, pos, true); const sz = id && vint(b, pos + id.len, false);
+    if (!id || !sz || sz.v < 0) break;
+    const body = pos + id.len + sz.len;
+    if (id.v === TRACKS) return 0; // está acá: alcanza con leer un poco más
+    if (id.v === SEEK_HEAD && body + sz.v <= b.length) {
+      let p = body;
+      while (p < body + sz.v) {
+        const sid = vint(b, p, true); const ssz = sid && vint(b, p + sid.len, false);
+        if (!sid || !ssz || ssz.v < 0) break;
+        const sb = p + sid.len + ssz.len;
+        if (sid.v === SEEK) {
+          let q = sb, target = 0, where = -1;
+          while (q < sb + ssz.v) {
+            const cid = vint(b, q, true); const cs = cid && vint(b, q + cid.len, false);
+            if (!cid || !cs || cs.v < 0) break;
+            const cb = q + cid.len + cs.len;
+            let v = 0; for (let i = 0; i < cs.v && i < 8; i++) v = v * 256 + b[cb + i];
+            if (cid.v === SEEK_ID) target = v; else if (cid.v === SEEK_POS) where = v;
+            q = cb + cs.v;
+          }
+          if (target === TRACKS && where >= 0) at = start + where;
+        }
+        p = sb + ssz.v;
+      }
+    }
+    if (id.v === CLUSTER) break;
+    pos = body + sz.v;
+  }
+  return at >= b.length ? at : 0;
+}
+
+/** Lee un elemento Tracks que empieza en 0 (tramo pedido aparte). */
+function parseMkvTracksAt0(b: Uint8Array): ProbedAudio[] | null {
+  const id = vint(b, 0, true); if (!id || id.v !== TRACKS) return null;
+  const sz = vint(b, id.len, false); if (!sz || sz.v < 0) return null;
+  const body = id.len + sz.len;
+  if (body + sz.v > b.length) return null;
+  return parseTracks(b, body, body + sz.v);
+}
 
 const MKV_CODECS: Record<string, string> = {
   A_AC3: "AC3", A_EAC3: "E-AC3", A_DTS: "DTS", A_TRUEHD: "TrueHD", A_OPUS: "Opus",
