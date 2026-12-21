@@ -5,11 +5,14 @@
 // Se hace ANTES de reproducir y en una sola conexión corta: muchos paneles
 // permiten una conexión por usuario y una segunda en paralelo cortaría el video.
 
-export interface ProbedAudio { lang?: string; name?: string }
+export interface ProbedAudio { lang?: string; name?: string; codec?: string; ch?: number }
 
 const MAX_BYTES = 512 * 1024;
 const TIMEOUT_MS = 2500;
-const CACHE_KEY = "iptv.audioProbe.v1";
+const CACHE_KEY = "iptv.audioProbe.v2";
+/** MP4 sin "faststart": el índice (moov) está al final; se lee aparte. */
+const TAIL_BYTES = 6 * 1024 * 1024;
+const TAIL_TIMEOUT_MS = 3000;
 const CACHE_MAX = 300;
 
 type Cache = Record<string, { a: ProbedAudio[] | null; t: number }>;
@@ -29,10 +32,16 @@ function saveCache(url: string, a: ProbedAudio[] | null) {
   try { localStorage.setItem(CACHE_KEY, JSON.stringify(c)); } catch { /* ignore */ }
 }
 
-/** Solo archivos de películas/series (no vivo ni HLS). */
-export function isProbeable(url: string): boolean {
+/**
+ * Solo archivos de películas/series (no vivo ni HLS). Los enlaces de
+ * TorBox/Real-Debrid muchas veces no tienen extensión: esos se prueban
+ * igual cuando sabemos que es una película o un episodio (`vod`).
+ */
+export function isProbeable(url: string, vod = false): boolean {
   const path = url.split("?")[0].toLowerCase();
-  return /\.(mkv|mp4|m4v|mov)$/.test(path);
+  if (/\.(mkv|mp4|m4v|mov)$/.test(path)) return true;
+  const ext = path.match(/\/[^/]*\.([a-z0-9]{1,5})$/)?.[1];
+  return vod && !ext;
 }
 
 export function cachedProbe(url: string): ProbedAudio[] | null | undefined {
@@ -41,7 +50,7 @@ export function cachedProbe(url: string): ProbedAudio[] | null | undefined {
 
 /**
  * Pistas de audio del archivo, o null si no se pudo saber. Nunca tarda más de
- * ~2,5 s y nunca falla: ante cualquier problema devuelve null y se sigue igual.
+ * ~2,5 s (unos 5 s si es un MP4 con el índice al final) y nunca falla: ante cualquier problema devuelve null y se sigue igual.
  */
 export function probeAudio(url: string): Promise<ProbedAudio[] | null> {
   const c = loadCache()[url];
@@ -49,30 +58,19 @@ export function probeAudio(url: string): Promise<ProbedAudio[] | null> {
   const running = inflight.get(url);
   if (running) return running.p;
   const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-  let timer = 0;
   const p = (async () => {
     try {
-      const timeout = new Promise<null>((res) => { timer = window.setTimeout(() => { ctrl?.abort(); res(null); }, TIMEOUT_MS); });
-      const read = (async () => {
-        const r = await fetch(url, { headers: { Range: `bytes=0-${MAX_BYTES - 1}` }, signal: ctrl?.signal, cache: "no-store" });
-        if (!r.ok || !r.body) return null;
-        const reader = r.body.getReader();
-        const buf = new Uint8Array(MAX_BYTES);
-        let n = 0;
-        while (n < MAX_BYTES) {
-          const { done, value } = await reader.read();
-          if (done || !value) break;
-          const take = Math.min(value.length, MAX_BYTES - n);
-          buf.set(value.subarray(0, take), n);
-          n += take;
-          // El encabezado ya alcanza: cortar apenas se pueda.
-          const got = parseAudio(buf.subarray(0, n));
-          if (got) { reader.cancel().catch(() => undefined); return got; }
+      const head = await readRange(url, 0, MAX_BYTES, TIMEOUT_MS, ctrl, true);
+      if (!head) return null;
+      let out = head.parsed;
+      if (!out) {
+        // MP4 con el índice al final: buscarlo donde termina el último bloque.
+        const at = mp4MoovAt(head.buf);
+        if (at > 0 && (!head.total || at < head.total)) {
+          const tail = await readRange(url, at, TAIL_BYTES, TAIL_TIMEOUT_MS, ctrl, false);
+          if (tail) out = parseMp4Moov(tail.buf, 0);
         }
-        reader.cancel().catch(() => undefined);
-        return parseAudio(buf.subarray(0, n));
-      })();
-      const out = await Promise.race([read, timeout]);
+      }
       // Solo se guarda lo que se pudo leer: un corte de red no debe quedar
       // anotado como "este archivo no tiene datos".
       if (out) saveCache(url, out);
@@ -80,13 +78,58 @@ export function probeAudio(url: string): Promise<ProbedAudio[] | null> {
     } catch {
       return null;
     } finally {
-      window.clearTimeout(timer);
       ctrl?.abort();
       inflight.delete(url);
     }
   })();
   inflight.set(url, { p, abort: () => ctrl?.abort() });
   return p;
+}
+
+async function readRange(
+  url: string, from: number, max: number, ms: number, ctrl: AbortController | null, header: boolean,
+): Promise<{ buf: Uint8Array; total: number; parsed: ProbedAudio[] | null } | null> {
+  let timer = 0;
+  // Cada tramo tiene su propio corte; se aborta la conexión al terminar.
+  const sub = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const onAbort = () => sub?.abort();
+  ctrl?.signal.addEventListener("abort", onAbort);
+  try {
+    const timeout = new Promise<null>((res) => { timer = window.setTimeout(() => { sub?.abort(); res(null); }, ms); });
+    const read = (async () => {
+      const r = await fetch(url, { headers: { Range: `bytes=${from}-${from + max - 1}` }, signal: sub?.signal, cache: "no-store" });
+      if (!r.ok || !r.body) return null;
+      // Si el servidor ignora el Range y manda el archivo desde el principio,
+      // el tramo del final no sirve.
+      if (from > 0 && r.status !== 206) return null;
+      const total = Number((r.headers.get("content-range") || "").split("/")[1]) || 0;
+      const reader = r.body.getReader();
+      const buf = new Uint8Array(max);
+      let n = 0;
+      while (n < max) {
+        const { done, value } = await reader.read();
+        if (done || !value) break;
+        const take = Math.min(value.length, max - n);
+        buf.set(value.subarray(0, take), n);
+        n += take;
+        // El encabezado ya alcanza: cortar apenas se pueda.
+        const got = header ? parseAudio(buf.subarray(0, n)) : parseMp4Moov(buf.subarray(0, n), 0);
+        if (got) { reader.cancel().catch(() => undefined); return { buf: buf.subarray(0, n), total, parsed: got }; }
+        // Ya se ve que el índice no está al principio: no seguir bajando video.
+        if (header && n >= 64 * 1024 && mp4MoovAt(buf.subarray(0, n)) > 0) break;
+      }
+      reader.cancel().catch(() => undefined);
+      const b = buf.subarray(0, n);
+      return { buf: b, total, parsed: header ? parseAudio(b) : parseMp4Moov(b, 0) };
+    })();
+    return await Promise.race([read, timeout]);
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+    sub?.abort();
+    ctrl?.signal.removeEventListener("abort", onAbort);
+  }
 }
 
 // ===================== MKV (EBML) =====================
@@ -115,7 +158,20 @@ function str(b: Uint8Array, start: number, end: number): string {
 }
 
 const SEGMENT = 0x18538067, TRACKS = 0x1654ae6b, TRACK_ENTRY = 0xae, TRACK_TYPE = 0x83,
-  LANGUAGE = 0x22b59c, LANGUAGE_IETF = 0x22b59d, NAME = 0x536e, CLUSTER = 0x1f43b675;
+  LANGUAGE = 0x22b59c, LANGUAGE_IETF = 0x22b59d, NAME = 0x536e, CLUSTER = 0x1f43b675,
+  CODEC_ID = 0x86, AUDIO = 0xe1, CHANNELS = 0x9f;
+
+const MKV_CODECS: Record<string, string> = {
+  A_AC3: "AC3", A_EAC3: "E-AC3", A_DTS: "DTS", A_TRUEHD: "TrueHD", A_OPUS: "Opus",
+  A_VORBIS: "Vorbis", A_FLAC: "FLAC", A_MPEG: "MP3", "A_MPEG/L3": "MP3", A_PCM: "PCM",
+};
+function mkvCodec(id: string): string | undefined {
+  if (!id) return undefined;
+  if (id.startsWith("A_AAC")) return "AAC";
+  if (id.startsWith("A_PCM")) return "PCM";
+  if (id.startsWith("A_DTS")) return "DTS";
+  return MKV_CODECS[id] ?? id.replace(/^A_/, "");
+}
 
 function parseMkv(b: Uint8Array): ProbedAudio[] | null {
   // EBML header
@@ -148,7 +204,7 @@ function parseTracks(b: Uint8Array, start: number, end: number): ProbedAudio[] {
     if (!id || !sz || sz.v < 0) break;
     const body = pos + id.len + sz.len;
     if (id.v === TRACK_ENTRY) {
-      let type = 0, lang = "eng", ietf = "", name = "";
+      let type = 0, lang = "eng", ietf = "", name = "", codec = "", ch = 0;
       let p = body;
       while (p < body + sz.v) {
         const cid = vint(b, p, true); const cs = cid && vint(b, p + cid.len, false);
@@ -158,9 +214,20 @@ function parseTracks(b: Uint8Array, start: number, end: number): ProbedAudio[] {
         else if (cid.v === LANGUAGE) lang = str(b, cb, cb + cs.v);
         else if (cid.v === LANGUAGE_IETF) ietf = str(b, cb, cb + cs.v);
         else if (cid.v === NAME) name = str(b, cb, cb + cs.v);
+        else if (cid.v === CODEC_ID) codec = str(b, cb, cb + cs.v);
+        else if (cid.v === AUDIO) {
+          let q = cb;
+          while (q < cb + cs.v) {
+            const aid = vint(b, q, true); const as = aid && vint(b, q + aid.len, false);
+            if (!aid || !as || as.v < 0) break;
+            const ab = q + aid.len + as.len;
+            if (aid.v === CHANNELS) { ch = 0; for (let i = 0; i < as.v; i++) ch = ch * 256 + b[ab + i]; }
+            q = ab + as.v;
+          }
+        }
         p = cb + cs.v;
       }
-      if (type === 2) out.push({ lang: ietf || lang, name: name || undefined });
+      if (type === 2) out.push({ lang: ietf || lang, name: name || undefined, codec: mkvCodec(codec), ch: ch || undefined });
     }
     pos = body + sz.v;
   }
@@ -187,14 +254,38 @@ function boxes(b: Uint8Array, start: number, end: number): Array<{ t: string; s:
   return out;
 }
 
+const MP4_CODECS: Record<string, string> = {
+  mp4a: "AAC", "ac-3": "AC3", "ec-3": "E-AC3", Opus: "Opus", fLaC: "FLAC", dtsc: "DTS", dtsh: "DTS", dtsl: "DTS", ".mp3": "MP3",
+};
+
 function parseMp4(b: Uint8Array): ProbedAudio[] | null {
   if (b.length < 12 || typ(b, 4) !== "ftyp") return null;
-  const top = boxes(b, 0, b.length);
-  const moov = top.find((x) => x.t === "moov");
-  // moov al final del archivo (sin "faststart") o todavía incompleto: no se puede.
-  if (!moov || u32(b, moov.s - 8) > b.length - (moov.s - 8)) return null;
+  const moov = boxes(b, 0, b.length).find((x) => x.t === "moov");
+  return moov ? parseMp4Moov(b, moov.s - 8) : null;
+}
+
+/** Dónde empieza el moov si NO está entre lo leído (0 = no aplica). */
+export function mp4MoovAt(b: Uint8Array): number {
+  if (b.length < 12 || typ(b, 4) !== "ftyp") return 0;
+  let p = 0;
+  while (p + 8 <= b.length) {
+    let size = u32(b, p); const t = typ(b, p + 4);
+    if (t === "moov") return 0; // está acá (quizás incompleto: falta leer más)
+    if (size === 1) { if (p + 16 > b.length) return 0; size = u32(b, p + 8) * 4294967296 + u32(b, p + 12); }
+    if (size < 8) return 0;
+    p += size;
+  }
+  return p > b.length ? p : 0;
+}
+
+/** Lee las pistas de un moov completo que empieza en `at`. */
+function parseMp4Moov(b: Uint8Array, at: number): ProbedAudio[] | null {
+  if (at + 8 > b.length || typ(b, at + 4) !== "moov") return null;
+  const size = u32(b, at);
+  // Todavía incompleto: no se puede.
+  if (size < 8 || size > b.length - at) return null;
   const out: ProbedAudio[] = [];
-  for (const trak of boxes(b, moov.s, moov.e).filter((x) => x.t === "trak")) {
+  for (const trak of boxes(b, at + 8, at + size).filter((x) => x.t === "trak")) {
     const mdia = boxes(b, trak.s, trak.e).find((x) => x.t === "mdia"); if (!mdia) continue;
     const kids = boxes(b, mdia.s, mdia.e);
     const hdlr = kids.find((x) => x.t === "hdlr");
@@ -209,8 +300,19 @@ function parseMp4(b: Uint8Array): ProbedAudio[] | null {
       const code = (b[off] << 8) | b[off + 1];
       lang = String.fromCharCode(((code >> 10) & 31) + 0x60, ((code >> 5) & 31) + 0x60, (code & 31) + 0x60);
     }
+    let codec: string | undefined, ch: number | undefined;
+    const minf = kids.find((x) => x.t === "minf");
+    const stbl = minf && boxes(b, minf.s, minf.e).find((x) => x.t === "stbl");
+    const stsd = stbl && boxes(b, stbl.s, stbl.e).find((x) => x.t === "stsd");
+    if (stsd && stsd.s + 8 + 26 <= stsd.e) {
+      const e = stsd.s + 8; // versión+flags, cantidad
+      const ft = typ(b, e + 4);
+      codec = MP4_CODECS[ft] ?? ft.trim();
+      const c = (b[e + 24] << 8) | b[e + 25];
+      if (c > 0 && c <= 16) ch = c;
+    }
     // Los nombres genéricos que ponen los programas no dicen nada.
-    out.push({ lang, name: /^(sound ?handler|soundhandler|core media audio|isomedia|gpac|mainconcept|apple sound)/i.test(name) || !name ? undefined : name });
+    out.push({ lang, codec, ch, name: /^(sound ?handler|soundhandler|core media audio|isomedia|gpac|mainconcept|apple sound)/i.test(name) || !name ? undefined : name });
   }
   return out;
 }

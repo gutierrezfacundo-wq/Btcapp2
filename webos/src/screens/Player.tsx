@@ -118,6 +118,8 @@ function embeddedDescs(t: EmbeddedTrackInfo | null, probed: ProbedAudio[] | null
   return t.audio.map((x, i) => ({
     lang: (ok && probed![i].lang) || x.language || "",
     name: ok ? probed![i].name : undefined,
+    codec: ok ? probed![i].codec : undefined,
+    ch: ok ? probed![i].ch : undefined,
   }));
 }
 
@@ -172,7 +174,10 @@ export function Player() {
   // Antes de abrir un archivo en la TV leemos sus pistas de audio (nombre y
   // variante del idioma), en una conexión corta y ANTES de reproducir: en
   // paralelo, los paneles con límite de conexiones cortarían el video.
-  const probeNeeded = IS_WEBOS && isProbeable(url);
+  // Película o episodio (no canal en vivo): los enlaces de TorBox/Real-Debrid
+  // suelen no tener extensión y también hay que leerlos.
+  const isVod = !!rst.cid && !rst.cid.startsWith("ct-");
+  const probeNeeded = IS_WEBOS && isProbeable(url, isVod);
   const [probe, setProbe] = useState<{ url: string; a: ProbedAudio[] | null } | null>(() => {
     const c = cachedProbe(url);
     return c !== undefined ? { url, a: c } : null;

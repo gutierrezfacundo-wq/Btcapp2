@@ -9,7 +9,7 @@ const LANG_ALIASES: Record<string, string[]> = {
 };
 
 /** Lo que sabemos de una pista de audio: idioma y, si el archivo lo trae, nombre. */
-export interface AudioDesc { lang: string; name?: string }
+export interface AudioDesc { lang: string; name?: string; codec?: string; ch?: number }
 
 /** ¿El nombre de la pista es solo el nombre de un idioma ("English", "Español")? */
 export function isLanguageWord(name: string): boolean {

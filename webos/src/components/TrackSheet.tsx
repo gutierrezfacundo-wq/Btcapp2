@@ -58,6 +58,31 @@ function audioLabel(d: AudioDesc, i: number): string {
   return name && !isLanguageWord(name) && name.toLowerCase() !== base.toLowerCase() ? `${base} · ${name}` : base;
 }
 
+/** Formato de la pista: "AC3 5.1", "AAC 2.0"... */
+function audioMeta(d: AudioDesc | undefined, pipelineCodec?: string): string | undefined {
+  const codec = d?.codec || pipelineCodec?.toUpperCase();
+  const ch = d?.ch ? (d.ch === 6 ? "5.1" : d.ch === 8 ? "7.1" : d.ch === 2 ? "2.0" : d.ch === 1 ? "Mono" : `${d.ch} can.`) : "";
+  const out = [codec, ch].filter(Boolean).join(" ");
+  return out || undefined;
+}
+
+/**
+ * Si el archivo no dice cuál es cuál, dos pistas quedan con el mismo nombre
+ * ("Español", "Español"): se numeran para poder distinguirlas y recordar la
+ * elegida.
+ */
+function distinguish(items: Opt[]): Opt[] {
+  const count = new Map<string, number>();
+  items.forEach((o) => count.set(o.label, (count.get(o.label) ?? 0) + 1));
+  const seen = new Map<string, number>();
+  return items.map((o) => {
+    if ((count.get(o.label) ?? 0) < 2) return o;
+    const n = (seen.get(o.label) ?? 0) + 1;
+    seen.set(o.label, n);
+    return { ...o, label: `${o.label} ${n}` };
+  });
+}
+
 /** Tipos nativos mínimos (audioTracks no está en lib.dom estándar). */
 interface NativeAudioTrack {
   id?: string;
@@ -225,7 +250,7 @@ export function TrackSheet({
     // Pistas del pipeline de webOS: la TV misma renderiza el subtítulo elegido.
     audio = emb.audio.map((t, i) => ({
       label: audioLabel(embeddedAudio?.[i] ?? { lang: t.language || "" }, i),
-      meta: t.codec?.toUpperCase(),
+      meta: audioMeta(embeddedAudio?.[i], t.codec),
       selected: embAud === i,
       apply: () => {
         if (!mediaId) return;
@@ -292,6 +317,8 @@ export function TrackSheet({
       })),
     ];
   }
+
+  audio = distinguish(audio);
 
   // Columna Tamaño (solo cuando hay subtítulos para renderizar).
   const sizes: Opt[] = subs.length > 1
