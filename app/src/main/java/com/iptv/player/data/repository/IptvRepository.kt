@@ -161,6 +161,7 @@ class IptvRepository(
                         episodeNumber = e.episodeNum ?: 0,
                         title = e.title,
                         streamUrl = source.streamSeries(e.id.toIntOrNull() ?: 0, e.containerExtension ?: "mp4"),
+                        thumbUrl = e.movieImage,
                     )
                 }
             }.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))

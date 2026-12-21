@@ -27,6 +27,8 @@ sealed interface PlaybackQueue {
         val poster: String?,
     ) : PlaybackQueue {
         val active: Episode get() = episodes[activeIndex]
+        val nextEpisode: Episode? get() = episodes.getOrNull(activeIndex + 1)
+        val hasPrevious: Boolean get() = activeIndex > 0
         override val title: String
             get() = "$seriesTitle — T${active.seasonNumber}E${active.episodeNumber} ${active.title}"
         override val streamUrl: String get() = active.streamUrl

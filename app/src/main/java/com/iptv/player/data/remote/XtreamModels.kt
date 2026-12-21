@@ -80,4 +80,10 @@ data class XtreamEpisodeDto(
     @SerialName("container_extension") val containerExtension: String? = null,
     @SerialName("episode_num") val episodeNum: Int? = null,
     val season: Int? = null,
-)
+    /** Objeto con movie_image, duration... (algunos paneles mandan [] vacío). */
+    val info: JsonElement? = null,
+) {
+    val movieImage: String?
+        get() = ((info as? kotlinx.serialization.json.JsonObject)?.get("movie_image") as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeIf { it.isString }?.content?.takeIf { it.startsWith("http") }
+}

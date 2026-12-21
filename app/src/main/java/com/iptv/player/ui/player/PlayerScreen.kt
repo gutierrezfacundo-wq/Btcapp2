@@ -154,6 +154,7 @@ fun PlayerScreen(
     val titleText = queue?.title ?: title
     var showTrackSelector by remember { mutableStateOf(false) }
     val live = queue as? PlaybackQueue.Live
+    val eps = queue as? PlaybackQueue.Episodes
 
     when {
         isInPip -> Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -168,7 +169,8 @@ fun PlayerScreen(
             onEnterPip = enterPip,
             onPrev = { vm.previous() },
             onNext = { vm.next() },
-            showNav = live != null,
+            showNav = live != null || eps != null,
+            episodes = eps,
             miniEpgVisible = miniEpgVisible,
             epgNow = epg.now,
             epgNext = epg.next,
@@ -185,6 +187,7 @@ fun PlayerScreen(
             onPrev = { vm.previous() },
             onNext = { vm.next() },
             live = live,
+            episodes = eps,
             listOpen = listOpenLandscape,
             onSelectChannel = { vm.selectIndex(it) },
             miniEpgVisible = miniEpgVisible,
@@ -202,6 +205,9 @@ fun PlayerScreen(
             epgNow = epg.now,
             epgNext = epg.next,
             live = live,
+            episodes = eps,
+            onPrev = { vm.previous() },
+            onNext = { vm.next() },
             onSelectChannel = { vm.selectIndex(it) },
         )
     }
@@ -272,6 +278,9 @@ private fun PortraitLayout(
     epgNow: EpgProgram?,
     epgNext: EpgProgram?,
     live: PlaybackQueue.Live?,
+    episodes: PlaybackQueue.Episodes?,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
     onSelectChannel: (Int) -> Unit,
 ) {
     Scaffold(
@@ -302,13 +311,17 @@ private fun PortraitLayout(
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            PlayerSurface(
-                player = player,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .background(Color.Black),
-            )
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)) {
+                PlayerSurface(player = player, modifier = Modifier.fillMaxSize())
+                UpNextOverlay(
+                    player = player,
+                    episodes = episodes,
+                    onNext = onNext,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                    cardWidth = 230.dp,
+                )
+            }
+            if (episodes != null) EpisodeNavRow(episodes, onPrev = onPrev, onNext = onNext)
             EpgBar(now = epgNow, next = epgNext)
             if (live != null) {
                 CompactChannelList(
@@ -334,6 +347,7 @@ private fun LandscapeOverlayLayout(
     onPrev: () -> Unit,
     onNext: () -> Unit,
     live: PlaybackQueue.Live?,
+    episodes: PlaybackQueue.Episodes?,
     listOpen: Boolean,
     onSelectChannel: (Int) -> Unit,
     miniEpgVisible: Boolean,
@@ -352,7 +366,7 @@ private fun LandscapeOverlayLayout(
         ) {
             OverlayBar(
                 titleText = titleText,
-                showNav = live != null,
+                showNav = live != null || episodes != null,
                 showListToggle = live != null,
                 onBack = onBack,
                 onPrev = onPrev,
@@ -394,6 +408,12 @@ private fun LandscapeOverlayLayout(
         ) {
             MiniEpgCard(channelName, epgNow, epgNext)
         }
+        UpNextOverlay(
+            player = player,
+            episodes = episodes,
+            onNext = onNext,
+            modifier = Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.systemBars).padding(16.dp, 16.dp, 16.dp, 72.dp),
+        )
     }
 }
 
@@ -409,6 +429,7 @@ private fun FullscreenLayout(
     onPrev: () -> Unit,
     onNext: () -> Unit,
     showNav: Boolean,
+    episodes: PlaybackQueue.Episodes?,
     miniEpgVisible: Boolean,
     epgNow: EpgProgram?,
     epgNext: EpgProgram?,
@@ -446,6 +467,12 @@ private fun FullscreenLayout(
         ) {
             MiniEpgCard(channelName, epgNow, epgNext)
         }
+        UpNextOverlay(
+            player = player,
+            episodes = episodes,
+            onNext = onNext,
+            modifier = Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.systemBars).padding(16.dp, 16.dp, 16.dp, 72.dp),
+        )
     }
 }
 

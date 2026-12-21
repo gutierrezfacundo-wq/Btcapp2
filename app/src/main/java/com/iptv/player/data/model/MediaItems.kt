@@ -56,6 +56,8 @@ data class Episode(
     val title: String,
     val streamUrl: String,
     val plot: String? = null,
+    /** Miniatura 16:9 del episodio (info.movie_image), si el panel la trae. */
+    val thumbUrl: String? = null,
 )
 
 @Serializable
