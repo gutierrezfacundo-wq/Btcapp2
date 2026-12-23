@@ -696,3 +696,8 @@ body.kids .a-ch.focused,body.kids .a-cat.focused{background:var(--soft)}
 /* Filtros de Películas / Series (Explorar) y su grilla. */
 .grd-filters{display:flex;gap:4px;padding:4px 56px 14px;flex-wrap:wrap;position:relative;z-index:5}
 .flt-grid{display:flex;flex-wrap:wrap;gap:22px;padding:6px 0 40px}
+
+/* Aviso de carga / reconexión del reproductor */
+.ply-wait{position:absolute;left:50%;top:64%;transform:translateX(-50%);z-index:6;display:flex;align-items:center;gap:14px;padding:14px 24px;border-radius:14px;background:rgba(10,10,14,.82);border:1px solid var(--line);font-size:22px;font-weight:600;white-space:nowrap}
+.ply-wait-dot{width:18px;height:18px;border-radius:50%;border:3px solid var(--accent);border-right-color:transparent;animation:plyspin .9s linear infinite}
+@keyframes plyspin{to{transform:rotate(360deg)}}

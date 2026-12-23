@@ -369,6 +369,32 @@ export function Player() {
     overlayTimer.current = window.setTimeout(() => setOverlayVisible(false), 4500);
   };
 
+  // ===== Reconexión automática =====
+  // Los paneles IPTV a veces cortan la conexión a mitad del video: el
+  // reproductor se queda esperando para siempre (pantalla negra) o tira error.
+  // Si ya venía reproduciendo, se vuelve a abrir solo desde donde iba.
+  const [reconnecting, setReconnecting] = useState(false);
+  const [stalled, setStalled] = useState(false);
+  const reconnectTimes = useRef<number[]>([]);
+  const userPaused = useRef(false);
+  const errorRef = useRef<string | null>(null); errorRef.current = error;
+  const reconnect = () => {
+    const now = Date.now();
+    reconnectTimes.current = reconnectTimes.current.filter((t) => now - t < 120_000);
+    if (reconnectTimes.current.length >= 4) {
+      setReconnecting(false); setStalled(false);
+      setError("Se cortó la conexión con el servidor y no se pudo retomar.");
+      return;
+    }
+    reconnectTimes.current.push(now);
+    // Película o episodio: retomar unos segundos antes del corte. Vivo: en directo.
+    resumeAt.current = isVod && lastPos.current > 5 ? Math.max(0, lastPos.current - 3) : 0;
+    resumedRef.current = false;
+    setReconnecting(true);
+    setReloadKey((k) => k + 1);
+  };
+  const reconnectRef = useRef(reconnect); reconnectRef.current = reconnect;
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !url || !probeReady) return;
@@ -387,7 +413,11 @@ export function Player() {
       hlsInst = new Hls({ enableWorker: true, lowLatencyMode: true });
       hlsInst.loadSource(url);
       hlsInst.attachMedia(video);
-      hlsInst.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) setError(`Error de reproducción (${d.type})`); });
+      hlsInst.on(Hls.Events.ERROR, (_e, d) => {
+        if (!d.fatal) return;
+        if (lastPos.current > 0) reconnectRef.current();
+        else setError(`Error de reproducción (${d.type})`);
+      });
       // Idioma preferido de audio/subtítulos (si el stream trae variantes).
       // En modo Felix: español latino y sin subtítulos, siempre.
       const applyLangPrefs = (h: Hls) => {
@@ -554,9 +584,49 @@ export function Player() {
 
   const togglePlay = () => {
     const v = videoRef.current; if (!v) return;
-    if (v.paused) v.play().catch(() => undefined); else v.pause();
+    if (v.paused) { userPaused.current = false; v.play().catch(() => undefined); }
+    else { userPaused.current = true; v.pause(); }
     showOverlay();
   };
+
+  // Vigilante: si el video deja de avanzar sin que lo hayas pausado, primero
+  // muestra "Cargando…" y a los 15 s reconecta. Un error a mitad del video
+  // (corte de red) reconecta enseguida.
+  useEffect(() => {
+    const v = videoRef.current; if (!v) return;
+    let lastT = -1;
+    let lastMove = Date.now();
+    const timer = window.setInterval(() => {
+      const t = v.currentTime;
+      if (t !== lastT) {
+        lastT = t; lastMove = Date.now();
+        setStalled(false);
+        // Volvió a avanzar: reconexión lograda.
+        if (t > 0 && !v.paused) setReconnecting(false);
+        return;
+      }
+      const d = v.duration;
+      const nearEnd = isFinite(d) && d > 0 && d - t < 3;
+      const idle = (v.paused && userPaused.current) || v.ended || nearEnd || !!errorRef.current
+        || document.hidden || showNextRef.current;
+      // Antes del primer cuadro no se vigila: eso lo cubre el error de carga.
+      if (idle || lastPos.current <= 0) { lastMove = Date.now(); setStalled(false); return; }
+      const ms = Date.now() - lastMove;
+      if (ms > 3000) setStalled(true);
+      // A veces la TV pausa sola el pipeline: primero se intenta seguir.
+      if (ms > 6000 && ms < 7100 && v.paused) v.play().catch(() => undefined);
+      if (ms > 15000) { lastMove = Date.now(); reconnectRef.current(); }
+    }, 1000);
+    const onErr = () => {
+      // readyState 0 al arrancar lo maneja el fallback del <source> nativo.
+      if (lastPos.current > 0 && !errorRef.current) reconnectRef.current();
+    };
+    v.addEventListener("error", onErr);
+    return () => { window.clearInterval(timer); v.removeEventListener("error", onErr); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url, reloadKey]);
+  // Contenido nuevo: arranca sin historial de cortes.
+  useEffect(() => { reconnectTimes.current = []; setReconnecting(false); setStalled(false); userPaused.current = false; }, [url]);
 
   // ===== Seek acumulado con aceleración =====
   // Cada escritura de currentTime rebuffera el pipeline de webOS: acumulamos
@@ -768,6 +838,12 @@ export function Player() {
               <FocusableButton focusKey={nextItem ? undefined : "PL_NEXT"} className="btn" onEnterPress={goBack}>
                 <Icon name="arrow_back" /> Volver
               </FocusableButton>
+            </div>
+          ) : null}
+          {!error && (reconnecting || stalled) ? (
+            <div className="ply-wait">
+              <span className="ply-wait-dot" />
+              {reconnecting ? "Se cortó la conexión · reconectando…" : "Cargando…"}
             </div>
           ) : null}
           {error ? (

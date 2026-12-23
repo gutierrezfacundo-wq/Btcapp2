@@ -41,8 +41,38 @@ class PlaybackManager(
                     override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                         applyAudioChoice(p, tracks)
                     }
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        recover(p, error)
+                    }
                 })
             }
+    }
+
+    // ===== Reconexión automática =====
+    // Los paneles IPTV a veces cortan la conexión a mitad del video: ExoPlayer
+    // reintenta unas pocas veces y después se queda parado (pantalla negra).
+    // Se vuelve a abrir desde donde iba, hasta 4 veces en 2 minutos.
+    private val recoverTimes = ArrayDeque<Long>()
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun recover(p: ExoPlayer, error: androidx.media3.common.PlaybackException) {
+        val url = currentUrl ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        while (recoverTimes.isNotEmpty() && now - recoverTimes.first() > 120_000) recoverTimes.removeFirst()
+        if (recoverTimes.size >= 4) return // se rinde: queda el error a la vista
+        recoverTimes.addLast(now)
+        val behindLive = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
+        val pos = p.currentPosition
+        val wasLive = p.isCurrentMediaItemLive || p.duration == androidx.media3.common.C.TIME_UNSET
+        // Un respiro antes de reconectar (el panel suele liberar la conexión vieja).
+        val delayMs = 1500L * recoverTimes.size
+        mainHandler.postDelayed({
+            if (currentUrl != url || _player !== p) return@postDelayed
+            if (behindLive || wasLive) p.seekToDefaultPosition()
+            else p.seekTo((pos - 3_000).coerceAtLeast(0L))
+            p.prepare()
+            p.playWhenReady = true
+        }, delayMs)
     }
 
     /** Decide la pista de audio inicial del contenido actual (ver AudioChoice). */
@@ -83,6 +113,7 @@ class PlaybackManager(
             return
         }
         currentUrl = url
+        recoverTimes.clear()
         val p = player
         audioDecider = decideAudio
         audioApplied = false
