@@ -24,6 +24,7 @@ import type { DebridCreds, DebridKind } from "../data/debrid";
 const ADDONS_KEY = "iptv.addons.v1";   // complementos de Stremio instalados
 const DEBRID_KEY = "iptv.debrid.v1";   // cuentas de TorBox / Real-Debrid
 const KIDS_STREMIO_KEY = "iptv.kidsStremio.v1"; // títulos de Explorar aptos para Felix
+const MAXQ_KEY = "iptv.exploreMaxQuality.v1";    // Explorar: calidad preferida de los enlaces
 const VODSOURCE_KEY = "iptv.vodSource.v1";       // Películas y Series: "iptv" o "explore"
 
 /** Título de Explorar (complementos) guardado: para Felix y para favoritos. */
@@ -495,6 +496,9 @@ interface AppState {
   kidsStremio: StremioTitle[];
   /** De dónde salen Películas y Series del menú y del Inicio: la lista IPTV o Explorar (complementos). */
   vodSource: "iptv" | "explore";
+  /** Explorar: hasta qué calidad preferir los enlaces (4K se traba por WiFi). */
+  exploreMaxQuality: "1080p" | "4k";
+  setExploreMaxQuality: (q: "1080p" | "4k") => void;
   setVodSource: (v: "iptv" | "explore") => void;
   toggleKidsStremio: (t: StremioTitle) => void;
   setNativeSubs: (on: boolean) => void;
@@ -580,6 +584,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   debrid: loadJson<Partial<Record<DebridKind, DebridCreds>>>(DEBRID_KEY, {}),
   debridMain: loadJson<DebridKind | null>(`${DEBRID_KEY}.main`, null),
   kidsStremio: loadJson<StremioTitle[]>(KIDS_STREMIO_KEY, []),
+  exploreMaxQuality: loadJson<"1080p" | "4k">(MAXQ_KEY, "1080p"),
   vodSource: (() => {
     // Si el usuario no eligió: Explorar apenas hay un complemento con catálogos
     // de películas o series (si no, Películas y Series quedarían en la lista IPTV
@@ -883,6 +888,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setPlayQueue: (q) => set({ playQueue: q }),
+
+  setExploreMaxQuality: (q) => {
+    try { localStorage.setItem(MAXQ_KEY, JSON.stringify(q)); } catch { /* ignore */ }
+    set({ exploreMaxQuality: q });
+  },
 
   setEpgOffsetH: (h) => {
     const v = Math.max(-12, Math.min(12, Math.round(h)));

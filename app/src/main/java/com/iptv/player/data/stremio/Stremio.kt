@@ -317,14 +317,37 @@ object Stremio {
         return if (m.groupValues[2].equals("MB", true)) n / 1000 else n
     }
 
-    private val QUALITY_RANK = mapOf("4K" to 4, "1080p" to 3, "720p" to 2, "SD" to 1)
+    /** Con "1080p" primero: los 4K quedan después (archivos enormes que se traban). */
+    private val QUALITY_RANK = mapOf("1080p" to 4, "720p" to 3, "4K" to 2, "SD" to 1)
+
+    /** "2h 15min", "135 min", "135" → minutos. */
+    fun runtimeMinutes(r: String?): Int? {
+        if (r.isNullOrBlank()) return null
+        val h = Regex("(\\d+)\\s*h", RegexOption.IGNORE_CASE).find(r)?.groupValues?.get(1)?.toIntOrNull()
+        val m = Regex("(\\d+)\\s*m", RegexOption.IGNORE_CASE).find(r)?.groupValues?.get(1)?.toIntOrNull()
+        if (h != null || m != null) return ((h ?: 0) * 60 + (m ?: 0)).takeIf { it > 0 }
+        return r.trim().toIntOrNull()?.takeIf { it > 0 }
+    }
+
+    /** ¿Demasiado pesado para reproducir fluido? (REMUX, o más de ~25 Mbps de promedio). */
+    fun heavy(s: Stream, runtimeMin: Int? = null, episode: Boolean = false): Boolean {
+        if (Regex("\\bremux\\b", RegexOption.IGNORE_CASE).containsMatchIn(s.text)) return true
+        val gb = sizeGb(s) ?: return false
+        val mins = runtimeMin ?: if (episode) 45 else 120
+        return gb * 8000 / (mins * 60) > 25
+    }
 
     /**
      * Orden de los enlaces: los reproducibles primero, después el idioma (en
-     * español, latino antes que castellano), lo que ya está listo en el
-     * servicio y la calidad.
+     * español, latino antes que castellano), los que no son demasiado pesados,
+     * lo que ya está listo en el servicio y la calidad (1080p primero).
      */
-    fun sort(list: List<Stream>, prefer: String, ready: (Stream) -> Boolean): List<Stream> {
+    fun sort(
+        list: List<Stream>,
+        prefer: String,
+        isHeavy: (Stream) -> Boolean = { false },
+        ready: (Stream) -> Boolean,
+    ): List<Stream> {
         fun langScore(s: Stream) = if (prefer != "es") 0 else when (lang(s)) {
             "lat" -> 4; "es" -> 3; "multi" -> 2; "cast" -> 1; else -> 0
         }
@@ -332,6 +355,7 @@ object Stremio {
         return list.withIndex().sortedWith(
             compareByDescending<IndexedValue<Stream>> { playable(it.value) }
                 .thenByDescending { langScore(it.value) }
+                .thenBy { if (isHeavy(it.value)) 1 else 0 }
                 .thenByDescending { if (ready(it.value)) 1 else 0 }
                 .thenByDescending { QUALITY_RANK[quality(it.value)] ?: 0 }
                 .thenBy { it.index },

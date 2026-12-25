@@ -263,14 +263,48 @@ export function streamKind(s: Stream): "direct" | "torrent" | "external" | "unsu
   return "unsupported";
 }
 
-const QUALITY_RANK: Record<string, number> = { "4K": 4, "1080p": 3, "720p": 2, SD: 1 };
+/** Hasta qué calidad conviene: con "1080p" los 4K quedan después (por WiFi se traban). */
+export type MaxQuality = "1080p" | "4k";
+const QUALITY_RANK: Record<MaxQuality, Record<string, number>> = {
+  "4k": { "4K": 4, "1080p": 3, "720p": 2, SD: 1 },
+  "1080p": { "1080p": 4, "720p": 3, "4K": 2, SD: 1 },
+};
+
+/** "2h 15min", "135 min", "135" → minutos. */
+export function runtimeMinutes(r: string | undefined): number | undefined {
+  if (!r) return undefined;
+  const h = /(\d+)\s*h/i.exec(r)?.[1];
+  const m = /(\d+)\s*m/i.exec(r)?.[1];
+  if (h || m) return Number(h ?? 0) * 60 + Number(m ?? 0) || undefined;
+  const n = Number(r.trim());
+  return n > 0 ? n : undefined;
+}
+
+/**
+ * ¿Archivo demasiado pesado para reproducir fluido? (REMUX, o más de ~25 Mbps
+ * de promedio). Esos son los que se congelan por WiFi aunque el servicio
+ * los tenga listos.
+ */
+export function streamHeavy(s: Stream, runtimeMin?: number, episode = false): boolean {
+  if (/\bremux\b/i.test(streamText(s))) return true;
+  const gb = streamSizeGb(s);
+  if (!gb) return false;
+  const mins = runtimeMin ?? (episode ? 45 : 120);
+  return (gb * 8000) / (mins * 60) > 25;
+}
 
 /**
  * Orden de la lista de enlaces: primero el idioma (con español preferido,
- * latino antes que castellano), después lo que ya está listo en el servicio,
- * después la calidad. Los que no se pueden reproducir, al final.
+ * latino antes que castellano), después los que no son demasiado pesados,
+ * después lo que ya está listo en el servicio, después la calidad (hasta
+ * 1080p por defecto). Los que no se pueden reproducir, al final.
  */
-export function sortStreams<T extends Stream>(list: T[], prefer: string, ready: (s: T) => boolean): T[] {
+export function sortStreams<T extends Stream>(
+  list: T[], prefer: string, ready: (s: T) => boolean,
+  opts: { maxQuality?: MaxQuality; heavy?: (s: T) => boolean } = {},
+): T[] {
+  const rank = QUALITY_RANK[opts.maxQuality ?? "1080p"];
+  const heavy = opts.heavy ?? (() => false);
   const langScore = (s: T) => {
     const l = streamLang(s);
     if (prefer === "es") return l === "lat" ? 4 : l === "es" ? 3 : l === "multi" ? 2 : l === "cast" ? 1 : 0;
@@ -278,12 +312,13 @@ export function sortStreams<T extends Stream>(list: T[], prefer: string, ready: 
   };
   const playable = (s: T) => (streamKind(s) === "direct" || streamKind(s) === "torrent" ? 1 : 0);
   return list
-    .map((s, i) => ({ s, i }))
+    .map((s, i) => ({ s, i, h: heavy(s) ? 1 : 0 }))
     .sort((a, b) =>
       playable(b.s) - playable(a.s)
       || langScore(b.s) - langScore(a.s)
+      || a.h - b.h
       || Number(ready(b.s)) - Number(ready(a.s))
-      || (QUALITY_RANK[streamQuality(b.s) ?? ""] ?? 0) - (QUALITY_RANK[streamQuality(a.s) ?? ""] ?? 0)
+      || (rank[streamQuality(b.s) ?? ""] ?? 0) - (rank[streamQuality(a.s) ?? ""] ?? 0)
       || a.i - b.i)
     .map((x) => x.s);
 }

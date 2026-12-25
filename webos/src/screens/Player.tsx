@@ -860,6 +860,11 @@ export function Player() {
               <FocusableButton focusKey="PL_RETRY" className="btn primary" onEnterPress={() => { setError(null); setReloadKey((k) => k + 1); focusWhenReady("PL_PLAY"); }}>
                 <Icon name="refresh" /> Reintentar
               </FocusableButton>
+              {rst.cid?.startsWith("stremio:") ? (
+                <FocusableButton className="btn" onEnterPress={goBack}>
+                  <Icon name="list" /> Elegir otro enlace
+                </FocusableButton>
+              ) : null}
             </div>
           ) : null}
         </div>

@@ -283,7 +283,11 @@ fun MetaScreen(
         streams = list
         creds?.let { c -> ready = container.debrid.readyHashes(c, list.mapNotNull { it.infoHash }) }
     }
-    val sorted = remember(streams, prefer, ready) { Stremio.sort(streams.orEmpty(), prefer) { s -> s.infoHash?.lowercase() in ready } }
+    val runtimeMin = Stremio.runtimeMinutes(meta?.runtime)
+    val isHeavy: (Stream) -> Boolean = { s -> Stremio.heavy(s, if (isSeries) null else runtimeMin, isSeries) }
+    val sorted = remember(streams, prefer, ready, runtimeMin) {
+        Stremio.sort(streams.orEmpty(), prefer, isHeavy) { s -> s.infoHash?.lowercase() in ready }
+    }
 
     // Preparar un torrent en el servicio y reproducir.
     var resolving by remember { mutableStateOf<Resolving?>(null) }
@@ -421,7 +425,7 @@ fun MetaScreen(
                         }
                     }
                     sorted.isEmpty() -> item { Text("Tus complementos no tienen enlaces para ${if (isSeries) "este episodio" else "este título"}.", Modifier.padding(16.dp)) }
-                    else -> items(sorted.size) { i -> StreamRow(sorted[i], sorted[i].infoHash?.lowercase() in ready) { pick(sorted[i]) } }
+                    else -> items(sorted.size) { i -> StreamRow(sorted[i], sorted[i].infoHash?.lowercase() in ready, isHeavy(sorted[i])) { pick(sorted[i]) } }
                 }
             }
         }
@@ -458,7 +462,7 @@ fun MetaScreen(
 }
 
 @Composable
-private fun StreamRow(s: Stream, isReady: Boolean, onClick: () -> Unit) {
+private fun StreamRow(s: Stream, isReady: Boolean, heavy: Boolean, onClick: () -> Unit) {
     val lang = Stremio.lang(s)
     val q = Stremio.quality(s)
     val gb = Stremio.sizeGb(s)
@@ -485,7 +489,7 @@ private fun StreamRow(s: Stream, isReady: Boolean, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(listOfNotNull(q, s.name?.lineSequence()?.firstOrNull()).joinToString(" · "), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                (listOfNotNull(if (isReady) "Listo al instante" else null) + lines.take(2)).joinToString(" · "),
+                (listOfNotNull(if (heavy) "⚠ Muy pesado: puede trabarse" else null, if (isReady) "Listo al instante" else null) + lines.take(2)).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
             )

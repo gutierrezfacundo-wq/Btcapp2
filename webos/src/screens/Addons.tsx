@@ -44,6 +44,8 @@ export function Addons() {
   const companionUrl = useAppStore((s) => s.companionUrl);
   const kidsMode = useAppStore((s) => s.kidsMode);
   const vodSource = useAppStore((s) => s.vodSource);
+  const maxQuality = useAppStore((s) => s.exploreMaxQuality);
+  const setMaxQuality = useAppStore((s) => s.setExploreMaxQuality);
   const setVodSource = useAppStore((s) => s.setVodSource);
   useEffect(() => { if (kidsMode) navigate("/explore", { replace: true }); }, [kidsMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -243,6 +245,21 @@ export function Addons() {
                 </FocusableButton>
                 <FocusableButton focusKey="AD_VOD_EXPLORE" className={`btn ${vodSource === "explore" ? "primary" : ""}`} onEnterPress={() => setVodSource("explore")}>
                   {vodSource === "explore" ? <Icon name="check" /> : null} Explorar (complementos)
+                </FocusableButton>
+              </FocusZone>
+
+              <div className="sep" />
+              <div className="src-h-t">Calidad de los enlaces</div>
+              <div className="ad-desc">
+                Los 4K suelen ser archivos enormes (40–80 GB) y por WiFi se congelan. Con "Hasta 1080p" se ofrecen
+                primero los 1080p, y los muy pesados (REMUX) quedan al final de la lista.
+              </div>
+              <FocusZone zone="addons:maxq" className="pair-btns">
+                <FocusableButton focusKey="AD_MAXQ_1080" className={`btn ${maxQuality === "1080p" ? "primary" : ""}`} onEnterPress={() => setMaxQuality("1080p")}>
+                  {maxQuality === "1080p" ? <Icon name="check" /> : null} Hasta 1080p (recomendado)
+                </FocusableButton>
+                <FocusableButton focusKey="AD_MAXQ_4K" className={`btn ${maxQuality === "4k" ? "primary" : ""}`} onEnterPress={() => setMaxQuality("4k")}>
+                  {maxQuality === "4k" ? <Icon name="check" /> : null} 4K primero
                 </FocusableButton>
               </FocusZone>
 

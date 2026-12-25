@@ -3,7 +3,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from "react-rout
 import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-navigation";
 import { stremioFavId, useAppStore } from "../store/useAppStore";
 import {
-  fetchMeta, fetchStreams, magnetOf, sortStreams, streamKind, streamLang, streamQuality, streamSizeGb, videoLabel,
+  fetchMeta, fetchStreams, magnetOf, runtimeMinutes, sortStreams, streamHeavy, streamKind, streamLang, streamQuality, streamSizeGb, videoLabel,
   type AddonStream, type Meta, type Video,
 } from "../data/stremio";
 import { DEBRID_NAME, readyHashes, resolveTorrent, type ResolveProgress } from "../data/debrid";
@@ -110,9 +110,13 @@ export function MetaDetail() {
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamId, metaDone, addons, type, isSeries]);
+  const maxQuality = useAppStore((s) => s.exploreMaxQuality);
+  const runtimeMin = runtimeMinutes(meta?.runtime);
+  const isHeavy = (s: AddonStream) => streamHeavy(s, isSeries ? undefined : runtimeMin, isSeries);
   const sorted = useMemo(
-    () => sortStreams(streams ?? [], prefer, (s) => !!s.infoHash && ready.has(s.infoHash.toLowerCase())),
-    [streams, prefer, ready],
+    () => sortStreams(streams ?? [], prefer, (s) => !!s.infoHash && ready.has(s.infoHash.toLowerCase()), { maxQuality, heavy: isHeavy }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [streams, prefer, ready, maxQuality, runtimeMin, isSeries],
   );
   useEffect(() => {
     if (streams && sorted.length) focusWhenReady("MS_0");
@@ -207,7 +211,7 @@ export function MetaDetail() {
             </span>
             <span className="fav-mid">
               <div className="fav-name">{[q, (s.name ?? "").split("\n")[0]].filter(Boolean).join(" · ")}</div>
-              <div className="fav-meta">{[isReady ? "Listo al instante" : null, ...lines.slice(0, 2)].filter(Boolean).join(" · ")}</div>
+              <div className="fav-meta">{[isHeavy(s) ? "⚠ Muy pesado: puede trabarse" : null, isReady ? "Listo al instante" : null, ...lines.slice(0, 2)].filter(Boolean).join(" · ")}</div>
             </span>
             {gb ? <span className="ep-dur">{gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(gb * 1000)} MB`}</span> : null}
           </FocusableButton>
