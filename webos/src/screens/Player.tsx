@@ -6,12 +6,12 @@ import { FocusContext, useFocusable } from "@noriginmedia/norigin-spatial-naviga
 import { FocusableButton } from "../components/FocusableButton";
 import { Icon } from "../components/Icon";
 import { TrackSheet } from "../components/TrackSheet";
-import { useAppStore, type FavoriteItem } from "../store/useAppStore";
+import { useAppStore, SUBTITLE_PX, type FavoriteItem } from "../store/useAppStore";
 import { decodeB64Url } from "../data/b64url";
 import { buildSeriesQueue, type QueueItem } from "../data/seriesQueue";
 import { useBack } from "../navigation/backStack";
 import { focusWhenReady } from "../navigation/focusMemory";
-import { getMediaId, watchEmbeddedTracks, selectTrack, setSubtitleEnable, type EmbeddedTrackInfo } from "../webos/embeddedTracks";
+import { getMediaId, watchEmbeddedTracks, selectTrack, setSubtitleEnable, setSubtitleFontSize, type EmbeddedTrackInfo } from "../webos/embeddedTracks";
 import { diagnoseStreamError, loadSeriesEpisodes } from "../data/xtream";
 import { langMatches, sameLanguage, spanishVariant, type AudioDesc } from "../data/langs";
 import { cachedProbe, isProbeable, probeAudio, type ProbedAudio } from "../data/audioProbe";
@@ -151,6 +151,7 @@ export function Player() {
   // Clave para recordar el audio: la película, o la serie entera (no el episodio).
   const audioKey = rst.ak ?? rst.fav?.id ?? rst.cid ?? "";
   const setTitleAudio = useAppStore((s) => s.setTitleAudio);
+  const subtitleScale = useAppStore((s) => s.subtitleScale);
   // navegación normal + fallback por hash para el HashRouter de webOS.
   const goBack = () => {
     persistProgress();
@@ -236,8 +237,15 @@ export function Player() {
             if (ai > 0) { selectTrack(id, "audio", t.audio[ai].index); setEmbAudIdx(ai); touched = true; }
             if (prefSubLang && prefSubLang !== "off") {
               const s = t.subs.find((x) => langMatches(x.language, prefSubLang));
-              if (s) { selectTrack(id, "text", s.index); setSubtitleEnable(id, true); touched = true; }
+              if (s) {
+                selectTrack(id, "text", s.index); setSubtitleEnable(id, true);
+                setSubtitleFontSize(id, st.subtitleScale);
+                touched = true;
+              }
             }
+            // Tamaño elegido (el de fábrica de la TV es grande), por si el
+            // archivo trae subtítulos activados de entrada.
+            if (t.subs.length) setSubtitleFontSize(id, st.subtitleScale);
             // "off" no necesita acción: el pipeline arranca sin subtítulos.
             if (touched) videoRef.current?.play().catch(() => undefined);
           }, 600);
@@ -719,7 +727,7 @@ export function Player() {
 
   return (
     <FocusContext.Provider value={focusKey}>
-      <div className="ply" ref={ref} onMouseMove={showOverlay} style={{ position: "fixed" }}>
+      <div className="ply" ref={ref} onMouseMove={showOverlay} style={{ position: "fixed", ["--cue-size" as string]: `${SUBTITLE_PX[subtitleScale]}px` }}>
         <video ref={videoRef} autoPlay playsInline controls={false}
           onError={() => { if (useNativeSource && (videoRef.current?.readyState ?? 0) === 0) setNativeSrcFailed(true); }}
           style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", background: "#000" }}>

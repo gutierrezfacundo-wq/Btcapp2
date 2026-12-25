@@ -165,6 +165,7 @@ fun HomeScreen(
     var confirmDeleteMovie by remember { mutableStateOf<Movie?>(null) }
     val prefAudioLang by vm.prefAudioLang.collectAsState()
     val prefSubLang by vm.prefSubLang.collectAsState()
+    val subtitleSize by vm.subtitleSize.collectAsState()
 
     // Arranque sin conexión: si hay contenido descargado, abrimos directamente
     // Descargas (es lo único reproducible). Solo la primera composición.
@@ -448,6 +449,8 @@ fun HomeScreen(
             onAudioLang = vm::setPrefAudioLang,
             onSubLang = vm::setPrefSubLang,
             onDismiss = { showLanguageSettings = false },
+            subSize = subtitleSize,
+            onSubSize = vm::setSubtitleSize,
         )
     }
 

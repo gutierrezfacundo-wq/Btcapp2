@@ -37,6 +37,9 @@ fun TrackSelectorSheet(
     onDismiss: () -> Unit,
     /** Se eligió una pista de audio a mano (posición entre todas las de audio). */
     onAudioPicked: (com.iptv.player.playback.AudioChoice.Track, Int) -> Unit = { _, _ -> },
+    /** Tamaño de subtítulos actual (0..4); null = no mostrar el selector. */
+    subtitleSize: Int? = null,
+    onSubtitleSize: (Int) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val tracks by produceState(initialValue = player.currentTracks, player) {
@@ -56,6 +59,12 @@ fun TrackSelectorSheet(
             TrackSection("Video", tracks, C.TRACK_TYPE_VIDEO, player)
             TrackSection("Audio", tracks, C.TRACK_TYPE_AUDIO, player, onAudioPicked)
             TrackSection("Subtítulos", tracks, C.TRACK_TYPE_TEXT, player)
+            if (subtitleSize != null && tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }) {
+                Column {
+                    Text("Tamaño de los subtítulos", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    com.iptv.player.ui.components.SubtitleSizeChips(subtitleSize, onSubtitleSize)
+                }
+            }
         }
     }
 }

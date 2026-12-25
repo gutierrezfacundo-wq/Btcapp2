@@ -10,7 +10,7 @@ import { Rail } from "../components/Rail";
 import { TopBar } from "../components/TopBar";
 import { Hints } from "../components/Hints";
 import { useRailNav } from "../hooks/useRailNav";
-import { useAppStore } from "../store/useAppStore";
+import { useAppStore, SUBTITLE_LEVELS } from "../store/useAppStore";
 import { useBack } from "../navigation/backStack";
 import { fetchJson, fetchText } from "../data/http";
 import { parseM3u } from "../data/m3u";
@@ -53,6 +53,8 @@ export function Setup() {
   const setGroupVariants = useAppStore((s) => s.setGroupVariants);
   const setPrefAudioLang = useAppStore((s) => s.setPrefAudioLang);
   const prefSubLang = useAppStore((s) => s.prefSubLang);
+  const subtitleScale = useAppStore((s) => s.subtitleScale);
+  const setSubtitleScale = useAppStore((s) => s.setSubtitleScale);
   const setPrefSubLang = useAppStore((s) => s.setPrefSubLang);
   const kidsMode = useAppStore((s) => s.kidsMode);
   const parentalPin = useAppStore((s) => s.parentalPin);
@@ -333,6 +335,12 @@ export function Setup() {
                     <div className="gsr-kinds">
                       {SUB_LANG_OPTIONS.map((o) => (
                         <FocusableButton key={o.id || "none"} className={`chip ${prefSubLang === o.id ? "on" : ""}`} onEnterPress={() => setPrefSubLang(o.id)}>{o.label}</FocusableButton>
+                      ))}
+                    </div>
+                    <div className="a-pdesc" style={{ margin: "10px 0 6px" }}>Tamaño de los subtítulos</div>
+                    <div className="gsr-kinds">
+                      {SUBTITLE_LEVELS.map((o) => (
+                        <FocusableButton key={o.level} className={`chip ${subtitleScale === o.level ? "on" : ""}`} onEnterPress={() => setSubtitleScale(o.level)}>{o.label}</FocusableButton>
                       ))}
                     </div>
                     <div className="a-pdesc" style={{ marginTop: 8 }}>Las pelis y series arrancan directo con estas pistas cuando el contenido las trae; si no, queda la que venga y podés cambiarla en "Audio y subtítulos".</div>

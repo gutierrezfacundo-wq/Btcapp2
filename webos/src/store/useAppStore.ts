@@ -1,4 +1,14 @@
 import { create } from "zustand";
+export type SubtitleLevel = 0 | 1 | 2 | 3 | 4;
+export const SUBTITLE_LEVELS: { level: SubtitleLevel; label: string }[] = [
+  { level: 0, label: "Chico" },
+  { level: 1, label: "Mediano" },
+  { level: 2, label: "Estándar" },
+  { level: 3, label: "Grande" },
+  { level: 4, label: "Muy grande" },
+];
+/** Tamaño en píxeles (a 1080p) para los subtítulos que dibuja la app (no la TV). */
+export const SUBTITLE_PX: Record<SubtitleLevel, number> = { 0: 28, 1: 34, 2: 40, 3: 48, 4: 56 };
 import type { QueueItem } from "../data/seriesQueue";
 import type { Catalog, EpgProgram, MediaKind, Movie, SavedSource, SeriesInfo, SourceConfig } from "../data/types";
 import { xtreamXmltvUrl } from "../data/types";
@@ -43,7 +53,7 @@ const HISTORY_KEY = "iptv.history.v1";
 const PROGRESS_KEY = "iptv.progress.v1";      // posición de reproducción por contenido (continuar viendo)
 const COMPANION_KEY = "iptv.companionUrl.v1"; // URL del companion (web app + relay) para vincular con el celular
 const NATIVESUBS_KEY = "iptv.nativeSubs.v1";  // usar pipeline nativo de webOS para exponer subtítulos embebidos
-const SUBSCALE_KEY = "iptv.subtitleScale.v1"; // tamaño de subtítulos (s/m/l)
+const SUBSCALE_KEY = "iptv.subtitleScale.v1"; // tamaño de subtítulos: nivel 0..4 (antes s/m/l)
 const EPGOFF_KEY = "iptv.epgOffset.v1";      // corrección horaria de la guía (horas)
 const UI_KEY = "iptv.ui.v1";                  // navegación del Home (canal/categoría/tab): sobrevive al reinicio
 const CATPREFS_KEY = "iptv.catPrefs.v1";     // + ":<sourceKey>": ocultar/reordenar categorías por lista
@@ -403,7 +413,8 @@ interface AppState {
   /** Pipeline nativo de webOS (source+MIME) para exponer subtítulos embebidos. */
   nativeSubs: boolean;
   /** Tamaño de los subtítulos en el reproductor. */
-  subtitleScale: "s" | "m" | "l";
+  /** Tamaño de subtítulos: 0 (chico) … 4 (muy grande). El de fábrica de la TV (2) queda grande. */
+  subtitleScale: SubtitleLevel;
   /** Corrección horaria de la guía EPG, en horas (-12..12): ajuste fino manual. */
   epgOffsetH: number;
   /** Corrección automática de la guía (comparando el reloj del proveedor). */
@@ -487,7 +498,7 @@ interface AppState {
   setVodSource: (v: "iptv" | "explore") => void;
   toggleKidsStremio: (t: StremioTitle) => void;
   setNativeSubs: (on: boolean) => void;
-  setSubtitleScale: (s: "s" | "m" | "l") => void;
+  setSubtitleScale: (s: SubtitleLevel) => void;
   setEpgOffsetH: (h: number) => void;
   setEpgAutoOn: (on: boolean) => void;
   setPrefAudioLang: (lang: string) => void;
@@ -529,7 +540,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   progress: (() => { try { return JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? "{}"); } catch { return {}; } })(),
   companionUrl: (() => { try { return localStorage.getItem(COMPANION_KEY) ?? ""; } catch { return ""; } })(),
   nativeSubs: (() => { try { return localStorage.getItem(NATIVESUBS_KEY) !== "0"; } catch { return true; } })(),
-  subtitleScale: (() => { try { return (localStorage.getItem(SUBSCALE_KEY) as "s" | "m" | "l") || "m"; } catch { return "m"; } })(),
+  subtitleScale: (() => {
+    try {
+      const v = localStorage.getItem(SUBSCALE_KEY);
+      // Valores viejos: s/m/l (que la TV no entendía).
+      if (v === "s") return 0; if (v === "m") return 1; if (v === "l") return 3;
+      const n = Number(v);
+      return (v !== null && n >= 0 && n <= 4 ? n : 0) as SubtitleLevel;
+    } catch { return 0; }
+  })(),
   playQueue: [],
   epgOffsetH: (() => { try { const v = Number(localStorage.getItem(EPGOFF_KEY)); return Number.isFinite(v) ? Math.max(-12, Math.min(12, v)) : 0; } catch { return 0; } })(),
   epgAutoOn: (() => { try { return localStorage.getItem(EPGAUTO_KEY) !== "0"; } catch { return true; } })(),
@@ -859,7 +878,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setSubtitleScale: (s) => {
-    try { localStorage.setItem(SUBSCALE_KEY, s); } catch { /* ignore */ }
+    try { localStorage.setItem(SUBSCALE_KEY, String(s)); } catch { /* ignore */ }
     set({ subtitleScale: s });
   },
 

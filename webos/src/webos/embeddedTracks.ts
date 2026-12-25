@@ -73,7 +73,11 @@ export function selectTrack(mediaId: string, type: "text" | "audio", index: numb
   lunaCall(MEDIA, "selectTrack", { mediaId, type, index });
 }
 
-/** Tamaño del subtítulo renderizado por la TV (mejor esfuerzo; depende del firmware). */
-export function setSubtitleFontSize(mediaId: string, px: number): void {
-  lunaCall(MEDIA, "setSubtitleFontSize", { mediaId, fontSize: px });
+/**
+ * Tamaño del subtítulo que dibuja la TV. NO son píxeles: es un nivel de 0
+ * (el más chico) a 4 (enorme); el de fábrica es 2, que en la práctica queda
+ * grande. Depende del firmware (mejor esfuerzo).
+ */
+export function setSubtitleFontSize(mediaId: string, level: number): void {
+  lunaCall(MEDIA, "setSubtitleFontSize", { mediaId, fontSize: Math.max(0, Math.min(4, Math.round(level))) });
 }

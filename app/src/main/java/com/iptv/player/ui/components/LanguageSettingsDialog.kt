@@ -30,6 +30,27 @@ private val SUB_OPTIONS = listOf(
     "eng" to "Inglés",
 )
 
+/** Tamaños de subtítulos: nivel 0..4 y su nombre. */
+val SUBTITLE_SIZES = listOf(0 to "Chico", 1 to "Mediano", 2 to "Estándar", 3 to "Grande", 4 to "Muy grande")
+
+/** Escala respecto del tamaño estándar del reproductor para cada nivel. */
+fun subtitleSizeFactor(level: Int): Float = when (level) {
+    0 -> 0.7f; 1 -> 0.85f; 3 -> 1.2f; 4 -> 1.45f; else -> 1f
+}
+
+/** Fila de chips para elegir el tamaño de los subtítulos. */
+@Composable
+fun SubtitleSizeChips(size: Int, onSize: (Int) -> Unit) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SUBTITLE_SIZES.forEach { (level, label) ->
+            FilterChip(selected = size == level, onClick = { onSize(level) }, label = { Text(label) })
+        }
+    }
+}
+
 /**
  * Idioma preferido de audio y subtítulos. Se aplica al reproducir, tanto en
  * streams como en descargas: el archivo trae todas sus pistas y elegimos cuál
@@ -42,6 +63,8 @@ fun LanguageSettingsDialog(
     onAudioLang: (String) -> Unit,
     onSubLang: (String) -> Unit,
     onDismiss: () -> Unit,
+    subSize: Int? = null,
+    onSubSize: (Int) -> Unit = {},
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -77,6 +100,14 @@ fun LanguageSettingsDialog(
                             label = { Text(label) },
                         )
                     }
+                }
+                if (subSize != null) {
+                    Text(
+                        "Tamaño de los subtítulos",
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    SubtitleSizeChips(subSize, onSubSize)
                 }
                 Text(
                     "Se aplica cuando el contenido trae esa pista; si no, queda la que venga " +

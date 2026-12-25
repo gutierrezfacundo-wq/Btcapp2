@@ -23,7 +23,7 @@ import { FocusZone } from "./FocusZone";
 import { Icon } from "./Icon";
 import { useBack } from "../navigation/backStack";
 import { focusWhenReady } from "../navigation/focusMemory";
-import { useAppStore } from "../store/useAppStore";
+import { useAppStore, SUBTITLE_LEVELS } from "../store/useAppStore";
 import { isLanguageWord, spanishVariant, type AudioDesc } from "../data/langs";
 import {
   selectTrack,
@@ -32,7 +32,6 @@ import {
   type EmbeddedTrackInfo,
 } from "../webos/embeddedTracks";
 
-const SCALE_PX = { s: 24, m: 33, l: 44 } as const;
 
 const LANG_NAMES: Record<string, string> = {
   es: "Español", spa: "Español", en: "Inglés", eng: "Inglés", pt: "Portugués", por: "Portugués",
@@ -280,6 +279,8 @@ export function TrackSheet({
         apply: () => {
           if (!mediaId) return;
           setSubtitleEnable(mediaId, true);
+          // Al reactivar los subtítulos la TV vuelve a su tamaño: reponer el elegido.
+          setSubtitleFontSize(mediaId, useAppStore.getState().subtitleScale);
           selectTrack(mediaId, "text", i);
           setEmbSub(i);
           nudgePlay();
@@ -326,13 +327,12 @@ export function TrackSheet({
 
   // Columna Tamaño (solo cuando hay subtítulos para renderizar).
   const sizes: Opt[] = subs.length > 1
-    ? (["s", "m", "l"] as const).map((sz) => ({
-        label: sz === "s" ? "Chico" : sz === "m" ? "Mediano" : "Grande",
-        meta: sz === "s" ? "A−" : sz === "m" ? "A" : "A+",
-        selected: subtitleScale === sz,
+    ? SUBTITLE_LEVELS.map(({ level, label }) => ({
+        label,
+        selected: subtitleScale === level,
         apply: () => {
-          setSubtitleScale(sz);
-          if (useEmbedded && mediaId) { setSubtitleFontSize(mediaId, SCALE_PX[sz]); nudgePlay(); }
+          setSubtitleScale(level);
+          if (useEmbedded && mediaId) { setSubtitleFontSize(mediaId, level); nudgePlay(); }
         },
       }))
     : [];

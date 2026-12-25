@@ -171,6 +171,13 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.preferencesStore.setPrefSubLang(v) }
     }
 
+    val subtitleSize = container.preferencesStore.subtitleSize
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 1)
+
+    fun setSubtitleSize(v: Int) {
+        viewModelScope.launch { container.preferencesStore.setSubtitleSize(v) }
+    }
+
     // --- Descargas locales ---
     val downloads = container.downloadRepository.downloads
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())

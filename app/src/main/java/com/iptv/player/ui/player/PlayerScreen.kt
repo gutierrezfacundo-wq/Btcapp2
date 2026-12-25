@@ -86,6 +86,7 @@ import com.iptv.player.playback.PlaybackQueue
 import com.iptv.player.ui.LocalEnterPip
 import com.iptv.player.ui.LocalIsInPipMode
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.iptv.player.playback.titleKey
 
 @OptIn(ExperimentalMaterial3Api::class, UnstableApi::class)
@@ -101,6 +102,8 @@ fun PlayerScreen(
     val player = vm.player
     val queue by vm.queue.collectAsStateWithLifecycle()
     val epg by vm.epg.collectAsStateWithLifecycle()
+    val subtitleSize by container.preferencesStore.subtitleSize.collectAsStateWithLifecycle(initialValue = 1)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val isInPip = LocalIsInPipMode.current
     val enterPip = LocalEnterPip.current
 
@@ -156,6 +159,7 @@ fun PlayerScreen(
     val live = queue as? PlaybackQueue.Live
     val eps = queue as? PlaybackQueue.Episodes
 
+    androidx.compose.runtime.CompositionLocalProvider(LocalSubtitleSize provides subtitleSize) {
     when {
         isInPip -> Box(Modifier.fillMaxSize().background(Color.Black)) {
             PlayerSurface(player, Modifier.fillMaxSize(), controllerEnabled = false)
@@ -212,12 +216,16 @@ fun PlayerScreen(
         )
     }
 
+    }
+
     if (showTrackSelector) {
         TrackSelectorSheet(
             player,
             onDismiss = { showTrackSelector = false },
             // Audio elegido a mano: se recuerda para esa película (o la serie entera).
             onAudioPicked = { track, index -> container.titleAudioStore.save(queue?.titleKey, track, index) },
+            subtitleSize = subtitleSize,
+            onSubtitleSize = { v -> scope.launch { container.preferencesStore.setSubtitleSize(v) } },
         )
     }
 }
@@ -588,6 +596,9 @@ private fun MiniEpgCard(channelName: String?, now: EpgProgram?, next: EpgProgram
     }
 }
 
+/** Tamaño de subtítulos elegido (0..4), para todas las superficies del reproductor. */
+private val LocalSubtitleSize = androidx.compose.runtime.compositionLocalOf { 1 }
+
 @OptIn(UnstableApi::class)
 @Composable
 private fun PlayerSurface(
@@ -596,6 +607,7 @@ private fun PlayerSurface(
     controllerEnabled: Boolean = true,
     onControllerVisibility: ((Boolean) -> Unit)? = null,
 ) {
+    val subSize = LocalSubtitleSize.current
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
@@ -615,6 +627,14 @@ private fun PlayerSurface(
         update = { view ->
             view.player = player
             view.useController = controllerEnabled
+            // Tamaño elegido; se ignora el que trae el archivo (suele venir enorme).
+            view.subtitleView?.apply {
+                setApplyEmbeddedFontSizes(false)
+                setFractionalTextSize(
+                    androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION *
+                        com.iptv.player.ui.components.subtitleSizeFactor(subSize),
+                )
+            }
         },
         onRelease = { view -> view.player = null },
     )

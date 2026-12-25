@@ -32,6 +32,7 @@ class PreferencesStore(private val context: Context) {
         // Idioma preferido de las pistas al reproducir
         val PrefAudioLang = stringPreferencesKey("pref_audio_lang")
         val PrefSubLang = stringPreferencesKey("pref_sub_lang")
+        val SubtitleSize = androidx.datastore.preferences.core.intPreferencesKey("subtitle_size")
 
         // Modo Felix (niños)
         val KidsMode = booleanPreferencesKey("kids_mode")
@@ -66,6 +67,13 @@ class PreferencesStore(private val context: Context) {
 
     suspend fun setPrefSubLang(v: String) {
         context.dataStore.edit { it[Keys.PrefSubLang] = v }
+    }
+
+    /** Tamaño de los subtítulos: 0 (chico) … 4 (muy grande). Por defecto 1, algo menor que el estándar. */
+    val subtitleSize: Flow<Int> = context.dataStore.data.map { (it[Keys.SubtitleSize] ?: 1).coerceIn(0, 4) }
+
+    suspend fun setSubtitleSize(v: Int) {
+        context.dataStore.edit { it[Keys.SubtitleSize] = v.coerceIn(0, 4) }
     }
 
     // ===== Modo Felix (niños) =====
